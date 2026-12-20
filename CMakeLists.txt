@@ -6,7 +6,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(Backdraft VERSION 1.1.2)
+project(Backdraft VERSION 1.1.3)
 
 include(FetchContent)
 FetchContent_Declare(JUCE
@@ -21,7 +21,7 @@ juce_add_binary_data(BackdraftAssets SOURCES
   assets/knob_shadow.png assets/knob_crown.png assets/knob_cap.png assets/knob_marker.png assets/knob_highlight.png)
 
 juce_add_plugin(Backdraft
-  COMPANY_NAME "NINE HANDS | DSP"
+  COMPANY_NAME "Nine Hands DSP"
   PLUGIN_MANUFACTURER_CODE Wiga
   PLUGIN_CODE WgBd
   FORMATS VST3
