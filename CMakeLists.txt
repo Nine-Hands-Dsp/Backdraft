@@ -6,7 +6,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(Backdraft VERSION 1.2.0)
+project(Backdraft VERSION 1.3.0)
 
 include(FetchContent)
 # JUCE 8.0.15 : dossier JUCE/ local, ou -DJUCE_DIR=..., sinon archive zip (pas besoin de git)

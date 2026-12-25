@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 #include "RiserEngine.h"
+#include "NineHandsSize.h"
 
 //==============================================================================
 // Backdraft (NINE HANDS | DSP) : riser « reverse reverb » en un clic
@@ -84,7 +85,7 @@ public:
     std::atomic<double> hostBpm { 120.0 }, rate { 48000.0 };
 
     //------------------------------------------------------------------ réglages de l'interface (enregistrés avec le projet)
-    std::atomic<int> uiSizeIdx { -1 };      // -1 = taille par défaut (60 %)
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
     std::atomic<int> glowIdx { 2 };         // 25 / 50 / 75 / 100 %
     std::atomic<int> currentPreset { 0 };
     std::atomic<bool> presetDirty { false };

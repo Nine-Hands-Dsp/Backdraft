@@ -85,7 +85,9 @@ BackdraftEditor::BackdraftEditor (BackdraftProcessor& p)
     setResizable (true, true);
     setResizeLimits (kW, kH, kMaxW, kMaxH);
     getConstrainer()->setFixedAspectRatio ((double) kUW / kUH);
-    setScaleIndex (nhsize::openIndex ("Backdraft", proc.uiSizeIdx.load(), 3));   // taille de l'instance, sinon taille par défaut choisie
+    // taille de la fenêtre : celle choisie pour elle (enregistrée avec le projet), sinon la taille par défaut
+    sizeKeeper.open (*this, nhsize::file ("Backdraft"), proc.ownSize, { { 60, scaleWidth (0) }, { 75, scaleWidth (1) }, { 100, scaleWidth (2) } },
+                     kMaxW, [this] (int w) { setSize (w, roundToInt (w * kUH / kUW)); }, NineHandsSize::SizeKeeper::byWidth);
     lastMidiAct = proc.midiActivity.load();
     startTimerHz (30);
 }
@@ -102,12 +104,6 @@ int BackdraftEditor::scaleWidth (int idx)
 {
     static const int ws[3] = { kW, 680, 907 };
     return ws[jlimit (0, 2, idx)];
-}
-
-void BackdraftEditor::setScaleIndex (int idx)
-{
-    const int w = scaleWidth (idx);
-    setSize (w, roundToInt (w * kUH / kUW));
 }
 
 void BackdraftEditor::resized()
@@ -1085,17 +1081,6 @@ void BackdraftEditor::showMainMenu()
     midi.addItem (120, "Right-click a control to learn", false, false);
     if (proc.learnParam.load() >= 0) midi.addItem (121, "Cancel MIDI Learn");
     midi.addItem (122, "Clear All MIDI");
-    static const char* sz[3] = { "60 %", "75 %", "100 %" };
-    const int defSz = nhsize::defaultIndex ("Backdraft", 3);
-    const int cur = nhsize::openIndex ("Backdraft", proc.uiSizeIdx.load(), 3);
-    PopupMenu defSizes;
-    for (int i = 0; i < 3; ++i)
-    {
-        size.addItem (130 + i, String (sz[i]) + (i == defSz ? "  (Default)" : ""), true, cur == i);
-        defSizes.addItem (nhsize::idDefault + i, sz[i], true, i == defSz);
-    }
-    size.addSeparator();
-    size.addSubMenu ("Default Size", defSizes);     // taille des nouvelles fenêtres, commune à toutes les instances
     for (int i = 0; i < 4; ++i) gl.addItem (140 + i, String ((i + 1) * 25) + " %", true, proc.glowIdx.load() == i);
     PopupMenu cap;
     cap.addItem (160, "Auto Start On Signal", true, proc.autoStart.load());
@@ -1108,7 +1093,7 @@ void BackdraftEditor::showMainMenu()
     m.addItem (152, "Open Captures Folder");
     m.addSeparator();
     m.addSubMenu ("MIDI", midi);
-    m.addSubMenu ("Plugin Size", size);
+    m.addSubMenu ("Plugin Size", sizeKeeper.menu());
     m.addSubMenu ("Glow Intensity", gl);
     m.showMenuAsync (menuAt(), [this, alive = Component::SafePointer<Component> (this)] (int r)
     {
@@ -1118,8 +1103,7 @@ void BackdraftEditor::showMainMenu()
         else if (r == 91) loadPreset();
         else if (r == 121) proc.learnParam = -1;
         else if (r == 122) for (auto& x : proc.ccMap) x = -1;
-        else if (r >= 130 && r < 133) { proc.uiSizeIdx = r - 130; setScaleIndex (r - 130); }
-        else if (r >= nhsize::idDefault && r < nhsize::idDefault + 3) { nhsize::setDefaultIndex ("Backdraft", r - nhsize::idDefault); proc.uiSizeIdx = -1; setScaleIndex (r - nhsize::idDefault); }
+        else if (sizeKeeper.handle (r)) {}
         else if (r >= 140 && r < 144) proc.glowIdx = r - 140;
         else if (r == 150) importDialog();
         else if (r == 151) BackdraftProcessor::userFolder ("Risers").startAsProcess();
@@ -1152,20 +1136,8 @@ void BackdraftEditor::useSoftwareRenderer()
 
 void BackdraftEditor::trackHostWindow()
 {
-    if (auto* peer = getPeer())
-    {
-        void* handle = peer->getNativeHandle();
-        if (handle != nullptr && ! hostLock.isAttachedTo (handle))
-        {
-            Component::SafePointer<Component> top (&peer->getComponent());
-            hostLock.attach (handle, [top] { return top != nullptr ? top->getWidth() : 0; });
-            hostLock.setMinimumSize (kW, kH);
-            hostLock.setMaximumSize (kMaxW, kMaxH);
-            hostLock.enforceNow();
-        }
-        if (getWidth() < kW - 2) hostLock.enforceNow();
-    }
-    else hostLock.detach();
+    hostLock.setLimits (kW, kH, kMaxW, kMaxH);
+    hostLock.track (*this);
 }
 
 void BackdraftEditor::parentHierarchyChanged() { useSoftwareRenderer(); trackHostWindow(); }
@@ -1184,7 +1156,7 @@ void BackdraftEditor::timerCallback()
 {
     const double t = nowS();
     if ((void*) getPeer() != lastPeer || t - lastRendererCheck > 1.0) { useSoftwareRenderer(); trackHostWindow(); }
-    sizeKeeper.tick (*this, getWidth(), [this] { return scaleWidth (nhsize::openIndex ("Backdraft", proc.uiSizeIdx.load(), 3)); }, [this] (int) { setScaleIndex (nhsize::openIndex ("Backdraft", proc.uiSizeIdx.load(), 3)); });
+    sizeKeeper.tick();
     if (pendingSince > 0.0 && t - pendingSince > 1.5 && isShowing())                 // chien de garde
     {
         lastPeer = nullptr; useSoftwareRenderer(); repaint(); pendingSince = 0.0;
