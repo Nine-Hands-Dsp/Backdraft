@@ -47,11 +47,15 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     std::atomic<float>* lengthParam = nullptr, *modeParam = nullptr, *fxParam[backdraft::numFx] {};
+    static constexpr int numEdit = 6;                       // page EDIT : Decay, Tone, Curve, Gap, Width, Level
+    static const char* editId (int i) { static const char* n[numEdit] = { "decay", "tone", "curve", "gap", "width", "level" }; return n[i]; }
+    std::atomic<float>* editParam[numEdit] {};
     backdraft::Settings currentSettings() const;
 
     //------------------------------------------------------------------ source (capture ou fichier)
-    enum class CaptureState { idle, recording };
-    std::atomic<int> captureState { 0 };            // 0 au repos, 1 en enregistrement
+    std::atomic<int> captureState { 0 };            // 0 au repos, 1 en enregistrement, 2 armée (attend le signal)
+    std::atomic<bool> autoStart { true }, autoStop { true };   // démarrage sur le signal, arrêt sur le silence
+    static constexpr float kArmThreshold = 0.0089f;            // -41 dBFS
     std::atomic<int> captureFill { 0 };             // échantillons enregistrés
     static constexpr double kMaxCaptureSeconds = 30.0;
     void startCapture();                            // thread de messages
@@ -71,7 +75,7 @@ public:
     juce::File exportRiserFile();                   // WAV 24 bits pour le glisser-déposer (thread de messages)
 
     //------------------------------------------------------------------ écoute
-    std::atomic<bool> listening { false }, loop { false };
+    std::atomic<bool> listening { false }, loop { false }, listenSolo { true };
     std::atomic<int> playPos { 0 };                 // position de lecture (échantillons, dans le riser + phrase)
     void toggleListen();
     void stopListen() { listening = false; }
@@ -88,7 +92,7 @@ public:
     juce::String presetName { "Ignition" };
 
     //------------------------------------------------------------------ presets
-    struct FactoryPreset { const char* name; int length; bool inst; bool fx[backdraft::numFx]; };
+    struct FactoryPreset { const char* name; int length; bool inst; bool fx[backdraft::numFx]; int decay, tone, curve, width; };
     static const std::vector<FactoryPreset>& factoryPresets();
     void loadFactoryPreset (int index);
     void resetToDefault();
@@ -96,7 +100,7 @@ public:
     void loadPresetTree (const juce::ValueTree& t, const juce::String& name);
 
     //------------------------------------------------------------------ MIDI Learn (aucun CC par défaut)
-    static constexpr int kMaxParams = 16;
+    static constexpr int kMaxParams = 20;
     std::atomic<int> learnParam { -1 };
     std::atomic<int> ccMap[128];
     std::atomic<int> lastLearnedCc { -1 };
@@ -114,7 +118,9 @@ private:
     std::atomic<int>   ccMin[128], ccMax[128];
 
     // capture (tampon préalloué, écrit par le thread audio)
-    juce::AudioBuffer<float> capBuf;
+    juce::AudioBuffer<float> capBuf, preBuf;     // prise + pré-roll circulaire (0,3 s)
+    int prePos = 0, silentRun = 0;
+    void finishBlock (juce::AudioBuffer<float>& buffer, int n, int chs);
     std::atomic<float> capLevel { 0.0f };
     std::atomic<bool> captureFull { false };
 

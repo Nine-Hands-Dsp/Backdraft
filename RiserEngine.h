@@ -38,11 +38,20 @@ namespace backdraft
         bool fx[numFx] {};
         double bpm = 120.0;
         double sampleRate = 48000.0;
+        // page EDIT
+        double decay = 1.0;             // 0,5 à 2 : longueur de la queue
+        double tone = 0.0;              // -1 sombre ... +1 brillant
+        double curve = 0.5;             // 0 montée précoce ... 1 montée tardive
+        double gapMs = 0.0;             // silence entre la fin de la montée et la phrase
+        double width = 1.0;             // 0 mono ... 2 très large
+        double levelDb = -1.0;          // crête de la montée
         bool operator== (const Settings& o) const
         {
             if (lengthIdx != o.lengthIdx || instrument != o.instrument || std::abs (bpm - o.bpm) > 0.01 || sampleRate != o.sampleRate) return false;
             for (int i = 0; i < numFx; ++i) if (fx[i] != o.fx[i]) return false;
-            return true;
+            auto near = [] (double a, double b, double t) { return std::abs (a - b) <= t; };
+            return near (decay, o.decay, 0.002) && near (tone, o.tone, 0.002) && near (curve, o.curve, 0.002)
+                && near (gapMs, o.gapMs, 0.2) && near (width, o.width, 0.002) && near (levelDb, o.levelDb, 0.02);
         }
         bool operator!= (const Settings& o) const { return ! (*this == o); }
     };
@@ -121,8 +130,7 @@ namespace backdraft
             {
                 // lecture avec petite modulation sur 2 lignes (interpolation linéaire)
                 double rd = (double) pos[i] - (double) len[i];
-                if (i == 2 || i == 5)
-                    rd -= 1.5 + 1.5 * std::sin (modPhase + i);
+                rd -= 1.6 + 1.4 * std::sin (modPhase * (0.83 + 0.11 * i) + 1.7 * i);
                 while (rd < 0) rd += (double) line[i].size();
                 const int i0 = (int) rd; const double fr = rd - i0;
                 const int i1 = (i0 + 1) % (int) line[i].size();
@@ -172,7 +180,8 @@ namespace backdraft
     struct Riser
     {
         juce::AudioBuffer<float> audio;     // stéréo, au taux du projet
-        int riserLength = 0;                // échantillons de la montée (avant la phrase)
+        int riserLength = 0;                // échantillons de la montée (avant la phrase), GAP compris
+        int swellLength = 0;                // échantillons de la montée seule (sans le silence du GAP)
         int phraseLength = 0;               // échantillons de la phrase qui suit (écoute LISTEN)
         double sampleRate = 48000;
         std::vector<float> peaks;           // 96 barres (enveloppe de la montée) pour l'écran
@@ -281,7 +290,7 @@ namespace backdraft
 
         // 4. reverb 100 % wet ; on garde la queue (L échantillons) après l'attaque retournée
         const double seconds = (double) L / sr;
-        const double rt60 = juce::jlimit (2.5, 40.0, seconds * 2.0 + 1.2);    // la queue garde du corps sur toute la montée
+        const double rt60 = juce::jlimit (1.5, 60.0, (seconds * 2.0 + 1.2) * juce::jlimit (0.5, 2.0, st.decay));    // DECAY : longueur de la queue
         Fdn fdn;
         fdn.prepare (sr, rt60, st.instrument ? 1.15 : 1.35, st.instrument ? 0.25 : 0.42);
         const int total = H + L;
@@ -308,14 +317,42 @@ namespace backdraft
         out->phraseLength = phraseLen;
         out->audio.setSize (2, L + phraseLen);
         out->audio.clear();
+        // GAP : la montée s'arrête un peu avant la phrase (silence), le fichier garde sa longueur calée sur le tempo
+        const int G = juce::jlimit (0, L / 2, (int) std::round (juce::jlimit (0.0, 500.0, st.gapMs) * 0.001 * sr));
+        const int Ls = L - G;
+        out->swellLength = Ls;
         for (int c = 0; c < 2; ++c)
         {
             float* d = out->audio.getWritePointer (c);
-            for (int i = 0; i < L; ++i)
+            for (int i = 0; i < Ls; ++i)
             {
-                // i = 0 : début de la montée (fin de la queue) ; i = L-1 : juste avant la phrase
-                const int src = H + (L - 1 - i);
+                // i = 0 : début de la montée (fin de la queue) ; i = Ls-1 : juste avant le silence / la phrase
+                const int src = H + (Ls - 1 - i);
                 d[i] = src < total ? wet[c][(size_t) src] : 0.0f;
+            }
+        }
+
+        // 5 bis. couleur de la montée : grave nettoyé (pas de boue), TONE (sombre / brillant), WIDTH (stéréo)
+        {
+            float* l = out->audio.getWritePointer (0);
+            float* r = out->audio.getWritePointer (1);
+            Biquad lc1[2], lc2[2], hs[2], ls[2];
+            const double tone = juce::jlimit (-1.0, 1.0, st.tone);
+            for (int c = 0; c < 2; ++c)
+            {
+                lc1[c].highPass (sr, st.instrument ? 45.0 : 110.0, 0.7071);
+                lc2[c].highPass (sr, st.instrument ? 45.0 : 110.0, 0.7071);
+                hs[c].highShelf (sr, 3500.0, 8.0 * tone);
+                ls[c].peak (sr, 280.0, 0.6, -3.5 * tone);
+            }
+            const double w = juce::jlimit (0.0, 2.0, st.width);
+            for (int i = 0; i < Ls; ++i)
+            {
+                double a = ls[0].process (hs[0].process (lc2[0].process (lc1[0].process (l[i]))));
+                double b = ls[1].process (hs[1].process (lc2[1].process (lc1[1].process (r[i]))));
+                const double m = 0.5 * (a + b), sd = 0.5 * (a - b) * w;
+                l[i] = (float) (m + sd);
+                r[i] = (float) (m - sd);
             }
         }
 
@@ -446,24 +483,31 @@ namespace backdraft
         }
         if (abort.load()) return nullptr;
 
-        // 7. courbe de montée : départ doux (fondu de 15 % au début), fin franche à pleine intensité,
-        //    micro-fondu de 3 ms pour éviter tout clic avant la phrase
-        const int fi = juce::jmax (1, (int) (L * 0.15));
-        const int fe = (int) (0.003 * sr);
+        // 7. courbe de montée : départ doux (fondu de 15 % au début), CURVE (montée précoce ou tardive),
+        //    fin franche à pleine intensité, micro-fondu de 3 ms avant le silence du GAP / la phrase
+        const int fi = juce::jmax (1, (int) (Ls * 0.15));
+        const int fe = juce::jmax (1, (int) (0.003 * sr));
+        const double cv = (juce::jlimit (0.0, 1.0, st.curve) - 0.5) * 5.0;     // -2,5 (tôt) ... +2,5 (tard)
+        const double invLs = 1.0 / juce::jmax (1, Ls - 1);
         for (int i = 0; i < L; ++i)
         {
             double gn = 1.0;
-            if (i < fi) { const double x = (double) i / fi; gn = x * x * (3 - 2 * x); }
-            if (i > L - fe) gn *= (double) (L - i) / fe;
+            if (i >= Ls) gn = 0.0;
+            else
+            {
+                if (i < fi) { const double x = (double) i / fi; gn = x * x * (3 - 2 * x); }
+                gn *= std::exp (cv * ((double) i * invLs - 1.0));
+                if (i > Ls - fe) gn *= (double) (Ls - i) / fe;
+            }
             chL[i] = (float) (chL[i] * gn);
             chR[i] = (float) (chR[i] * gn);
         }
 
-        // 8. normalisation de la montée à -1 dBFS crête
+        // 8. normalisation de la montée (LEVEL, -1 dBFS crête par défaut)
         {
             float pk = 1.0e-9f;
             for (int i = 0; i < L; ++i) pk = juce::jmax (pk, std::abs (chL[i]), std::abs (chR[i]));
-            const float gn = 0.891f / pk;
+            const float gn = (float) juce::Decibels::decibelsToGain (juce::jlimit (-30.0, 0.0, st.levelDb)) / pk;   // LEVEL : crête de la montée
             for (int i = 0; i < L; ++i) { chL[i] *= gn; chR[i] *= gn; }
         }
 

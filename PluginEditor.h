@@ -33,6 +33,8 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void parentHierarchyChanged() override;
     void visibilityChanged() override;
@@ -54,7 +56,7 @@ private:
 
     // zones (unités)
     enum Zone { zNone = 0, zPreset, zPrev, zNext, zSave, zMenu, zVox, zInst, zReset, zListen, zLoop, zCapture, zImport, zDrag, zWave,
-                zFx0, zFx1, zFx2, zFx3, zFx4, zFx5 };
+                zFx0, zFx1, zFx2, zFx3, zFx4, zFx5, zEdit, zSl0, zSl1, zSl2, zSl3, zSl4, zSl5 };
     Zone zoneAt (juce::Point<float> p) const;
     juce::Rectangle<float> zoneRect (Zone z) const;
     juce::Rectangle<float> fxRect (int i) const;
@@ -68,6 +70,12 @@ private:
     void drawDisplay (juce::Graphics&);
     void drawKnobArea (juce::Graphics&);
     void drawEffects (juce::Graphics&);
+    void drawEditPage (juce::Graphics&);
+    void drawGrid (juce::Graphics&, juce::Rectangle<float> wave, int beats, float swellEnd);
+    juce::Rectangle<float> sliderRect (int i) const;          // zone d'un réglage de la page EDIT (unités)
+    juce::Rectangle<float> sliderTrack (int i) const;         // piste du réglage
+    juce::RangedAudioParameter* editParamAt (int i) const;
+    juce::String editValueText (int i) const;
     void drawSpaced (juce::Graphics&, const juce::String& t, const juce::Font& f, float x, float y, float spacing, juce::Justification j, juce::Colour c) const;
     float spacedWidth (const juce::String& t, const juce::Font& f, float spacing) const;
     juce::Image background, fxGlow[backdraft::numFx], fxGlowOff;
@@ -120,6 +128,10 @@ private:
     std::vector<float> liveWave;                   // forme d'onde pendant la capture
     double lastLiveSec = -1.0;
     Zone hover = zNone, pressZone = zNone;
+    bool editPage = false;                         // écran : forme d'onde ou page EDIT
+    float slDragStart = 0.0f, slValStart = 0.0f;   // glisser d'un réglage de la page EDIT
+    float lastEditVals[BackdraftProcessor::numEdit] { -1000.0f, -1000.0f, -1000.0f, -1000.0f, -1000.0f, -1000.0f };
+    double lastBpmShown = 0.0;
     bool dragStarted = false;
     juce::Point<float> pressPos;
     int lastMidiAct = 0;

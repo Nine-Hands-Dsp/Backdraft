@@ -74,14 +74,28 @@ AudioProcessorValueTreeState::ParameterLayout BackdraftProcessor::createLayout()
     AudioProcessorValueTreeState::ParameterLayout l;
     StringArray lengths;
     for (int i = 0; i < numLengths; ++i) lengths.add (lengthName (i).toLowerCase().replace ("bar", "Bar").replace ("beat", "Beat"));
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "length", 1 }, "Reverse length", lengths, 4));
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "mode", 1 }, "Mode", StringArray { "", "Inst" }, 0));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "length", 1 }, "Reverse Length", lengths, 4));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "mode", 1 }, "Mode", StringArray { "Vocal", "Instrument" }, 0));
     for (int i = 0; i < numFx; ++i)
     {
-        String n (fxName (i));
-        n = n.substring (0, 1) + n.substring (1).toLowerCase();
-        l.add (std::make_unique<AudioParameterBool> (ParameterID { fxId (i), 1 }, n, false));
+        // « LO-FI » -> « Lo-Fi » : majuscule à chaque mot
+        StringArray parts = StringArray::fromTokens (String (fxName (i)).toLowerCase(), "-", "");
+        for (auto& s : parts) s = s.substring (0, 1).toUpperCase() + s.substring (1);
+        l.add (std::make_unique<AudioParameterBool> (ParameterID { fxId (i), 1 }, parts.joinIntoString ("-"), false));
     }
+    // page EDIT (ajoutés en 1.2.0)
+    auto pct = [] (const char* id, const char* name, float lo, float hi, float def, const char* unit)
+    {
+        return std::make_unique<AudioParameterFloat> (ParameterID { id, 2 }, name, NormalisableRange<float> (lo, hi, 1.0f), def,
+                                                      AudioParameterFloatAttributes().withLabel (unit));
+    };
+    l.add (pct ("decay", "Decay",   50.0f, 200.0f, 100.0f, "%"));
+    l.add (pct ("tone",  "Tone",  -100.0f, 100.0f,   0.0f, ""));
+    l.add (pct ("curve", "Curve",    0.0f, 100.0f,  50.0f, "%"));
+    l.add (pct ("gap",   "Gap",      0.0f, 250.0f,   0.0f, "ms"));
+    l.add (pct ("width", "Width",    0.0f, 200.0f, 100.0f, "%"));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "level", 2 }, "Level", NormalisableRange<float> (-24.0f, 0.0f, 0.1f), -1.0f,
+                                                  AudioParameterFloatAttributes().withLabel ("dB")));
     return l;
 }
 
@@ -93,6 +107,7 @@ BackdraftProcessor::BackdraftProcessor()
     lengthParam = apvts.getRawParameterValue ("length");
     modeParam   = apvts.getRawParameterValue ("mode");
     for (int i = 0; i < numFx; ++i) fxParam[i] = apvts.getRawParameterValue (fxId (i));
+    for (int i = 0; i < numEdit; ++i) editParam[i] = apvts.getRawParameterValue (editId (i));
     for (int i = 0; i < 128; ++i) { ccMap[i] = -1; ccMin[i] = 127; ccMax[i] = 0; }
     for (int i = 0; i < kMaxParams; ++i) { pendingValue[i] = 0.0f; pendingSet[i] = false; }
     jassert (getParameters().size() <= kMaxParams);
@@ -123,6 +138,12 @@ Settings BackdraftProcessor::currentSettings() const
     s.lengthIdx = jlimit (0, numLengths - 1, (int) std::round (lengthParam->load()));
     s.instrument = modeParam->load() > 0.5f;
     for (int i = 0; i < numFx; ++i) s.fx[i] = fxParam[i]->load() > 0.5f;
+    s.decay   = editParam[0]->load() * 0.01;
+    s.tone    = editParam[1]->load() * 0.01;
+    s.curve   = editParam[2]->load() * 0.01;
+    s.gapMs   = editParam[3]->load();
+    s.width   = editParam[4]->load() * 0.01;
+    s.levelDb = editParam[5]->load();
     s.bpm = hostBpm.load();
     s.sampleRate = rate.load();
     return s;
@@ -134,6 +155,7 @@ void BackdraftProcessor::prepareToPlay (double sr, int block)
     rate = sr;
     maxBlock = block;
     capBuf.setSize (2, (int) (kMaxCaptureSeconds * sr) + block + 16, false, true, true);
+    preBuf.setSize (2, (int) (0.3 * sr) + block, false, true, true);
     if (rateChanged && sourceReady.load())
     {
         // la source suit le taux du projet (thread de messages, hors audio)
@@ -185,6 +207,35 @@ void BackdraftProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& m
     const int chs = jmin (2, buffer.getNumChannels());
 
     //-------------------------------------------------------------- capture
+    // pré-roll : les 0,3 dernières secondes sont toujours gardées, pour ne jamais couper l'attaque
+    if (captureState.load() == 2 && preBuf.getNumSamples() > 0)
+    {
+        const int pl = preBuf.getNumSamples();
+        float pk = 0.0f;
+        for (int i = 0; i < n; ++i)
+        {
+            for (int c = 0; c < 2; ++c)
+            {
+                const float v = chs > 0 ? buffer.getSample (jmin (c, chs - 1), i) : 0.0f;
+                preBuf.setSample (c, prePos, v);
+                pk = jmax (pk, std::abs (v));
+            }
+            prePos = (prePos + 1) % pl;
+        }
+        capLevel = jmax (pk, capLevel.load() * 0.9f);
+        if (pk >= kArmThreshold)
+        {
+            // le signal arrive : on recopie le pré-roll (100 ms) puis on enregistre la suite
+            const int keep = jmin (pl, (int) (0.10 * rate.load()) + n);
+            for (int c = 0; c < 2; ++c)
+                for (int k = 0; k < keep; ++k)
+                    capBuf.setSample (c, k, preBuf.getSample (c, (prePos - keep + k + pl) % pl));
+            captureFill = keep;
+            silentRun = 0;
+            captureState = 1;
+            return finishBlock (buffer, n, chs);
+        }
+    }
     if (captureState.load() == 1 && ! captureFull.load())
     {
         int fill = captureFill.load();
@@ -201,9 +252,18 @@ void BackdraftProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& m
         captureFill = fill + k;
         capLevel = jmax (pk, capLevel.load() * 0.9f);
         if (k < n || fill + k >= (int) (kMaxCaptureSeconds * rate.load())) captureFull = true;
+        // fin automatique : 1,2 s de silence après au moins 0,3 s de prise
+        silentRun = pk < kArmThreshold * 0.5f ? silentRun + n : 0;
+        if (autoStop.load() && silentRun > (int) (1.2 * rate.load()) && fill + k > (int) (0.3 * rate.load())) captureFull = true;
     }
+    finishBlock (buffer, n, chs);
+}
 
-    //-------------------------------------------------------------- écoute du riser (mélangée au signal de la piste)
+void BackdraftProcessor::finishBlock (AudioBuffer<float>& buffer, int n, int chs)
+{
+
+    //-------------------------------------------------------------- écoute du riser
+    // écoute solo (par défaut) : le son de la piste s'efface pendant l'écoute, sinon il est mélangé au riser
     const bool want = listening.load();
     if (want || fade > 0.0f)
     {
@@ -213,6 +273,7 @@ void BackdraftProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& m
             const int total = r->audio.getNumSamples();
             int pos = playPos.load();
             const float step = 1.0f / (0.010f * (float) rate.load());
+            const bool solo = listenSolo.load();
             for (int i = 0; i < n; ++i)
             {
                 fade = want ? jmin (1.0f, fade + step) : jmax (0.0f, fade - step);
@@ -222,6 +283,8 @@ void BackdraftProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& m
                     else { listening = false; fade = 0.0f; break; }
                 }
                 const float l = r->audio.getSample (0, pos) * fade, rr = r->audio.getSample (1, pos) * fade;
+                if (solo)
+                    for (int c = 0; c < chs; ++c) buffer.setSample (c, i, buffer.getSample (c, i) * (1.0f - fade));
                 if (chs > 0) buffer.addSample (0, i, l);
                 if (chs > 1) buffer.addSample (1, i, rr);
                 ++pos;
@@ -248,7 +311,7 @@ void BackdraftProcessor::timerCallback()
 
     // capture pleine : elle devient la source
     if (captureState.load() == 1 && captureFull.load()) stopCapture();
-    if (captureState.load() == 1) capLevel = capLevel.load() * 0.85f;
+    if (captureState.load() != 0) capLevel = capLevel.load() * 0.85f;
 
     // réglages qui changent -> nouveau rendu (petit délai pour regrouper les mouvements de potard)
     const auto s = currentSettings();
@@ -294,12 +357,16 @@ void BackdraftProcessor::startCapture()
     captureFill = 0;
     captureFull = false;
     capLevel = 0.0f;
-    captureState = 1;
+    silentRun = 0;
+    prePos = 0;
+    preBuf.clear();
+    captureState = autoStart.load() ? 2 : 1;      // 2 = armée : l'enregistrement démarre sur le signal
 }
 
 void BackdraftProcessor::stopCapture()
 {
-    if (captureState.exchange (0) != 1) return;
+    const int was = captureState.exchange (0);
+    if (was != 1) return;                          // armée sans signal reçu : simple annulation
     const int n = captureFill.load();
     if (n < (int) (0.05 * rate.load())) return;   // prise vide : la source précédente reste
     AudioBuffer<float> b (2, n);
@@ -450,21 +517,21 @@ void BackdraftProcessor::clearMidiFor (int pi)
 //==============================================================================
 const std::vector<BackdraftProcessor::FactoryPreset>& BackdraftProcessor::factoryPresets()
 {
-    //                                  len  inst   PHONE  LO-FI  CHORUS REVERB DRIVE  TREMOLO
+    //                                  len  inst   PHONE  LO-FI  CHORUS REVERB DRIVE  TREMOLO   decay tone curve width
     static const std::vector<FactoryPreset> p = {
-        { "Ignition",       4, false, { false, false, false, false, false, false } },
-        { "Slow Burn",      5, false, { false, false, true,  false, false, false } },
-        { "Afterglow",      4, false, { false, false, true,  true,  false, false } },
-        { "Smoke Signal",   3, false, { true,  false, false, false, false, false } },
-        { "Ember Tape",     4, false, { false, true,  false, false, false, false } },
-        { "Flashover",      3, false, { false, false, false, false, true,  true  } },
-        { "Ghost Call",     4, false, { true,  false, false, false, false, true  } },
-        { "Halo",           5, false, { false, false, false, true,  false, false } },
-        { "Wildfire",       4, false, { false, false, true,  true,  true,  true  } },
-        { "Quick Spark",    1, false, { false, false, false, false, false, false } },
-        { "Inst Swell",     4, true,  { false, false, false, false, false, false } },
-        { "Inst Cathedral", 5, true,  { false, false, true,  true,  false, false } },
-        { "Inst Furnace",   3, true,  { false, false, false, false, true,  false } },
+        { "Ignition",       4, false, { false, false, false, false, false, false }, 100,    0,  50, 100 },
+        { "Slow Burn",      5, false, { false, false, true,  false, false, false }, 130,  -15,  65, 130 },
+        { "Afterglow",      4, false, { false, false, true,  true,  false, false }, 115,   10,  50, 140 },
+        { "Smoke Signal",   3, false, { true,  false, false, false, false, false },  90,    0,  60,  60 },
+        { "Ember Tape",     4, false, { false, true,  false, false, false, false }, 100,  -30,  50,  90 },
+        { "Flashover",      3, false, { false, false, false, false, true,  true  },  85,   20,  75, 110 },
+        { "Ghost Call",     4, false, { true,  false, false, false, false, true  }, 120,  -10,  55,  80 },
+        { "Halo",           5, false, { false, false, false, true,  false, false }, 150,   25,  45, 160 },
+        { "Wildfire",       4, false, { false, false, true,  true,  true,  true  }, 110,   15,  70, 150 },
+        { "Quick Spark",    1, false, { false, false, false, false, false, false },  70,   10,  60, 100 },
+        { "Inst Swell",     4, true,  { false, false, false, false, false, false }, 100,    0,  50, 110 },
+        { "Inst Cathedral", 5, true,  { false, false, true,  true,  false, false }, 170,  -10,  40, 170 },
+        { "Inst Furnace",   3, true,  { false, false, false, false, true,  false },  90,   -5,  70, 100 },
     };
     return p;
 }
@@ -489,6 +556,13 @@ void BackdraftProcessor::loadFactoryPreset (int index)
     setParam (apvts, "length", (float) fp.length);
     setParam (apvts, "mode", fp.inst ? 1.0f : 0.0f);
     for (int i = 0; i < numFx; ++i) setParam (apvts, fxId (i), fp.fx[i] ? 1.0f : 0.0f);
+    // chaque réglage va directement à sa valeur (jamais « tout au défaut puis le preset »)
+    setParam (apvts, "decay", (float) fp.decay);
+    setParam (apvts, "tone",  (float) fp.tone);
+    setParam (apvts, "curve", (float) fp.curve);
+    setParam (apvts, "gap",   0.0f);
+    setParam (apvts, "width", (float) fp.width);
+    setParam (apvts, "level", -1.0f);
     currentPreset = index;
     presetName = fp.name;
     lastRequested = currentSettings();
@@ -505,6 +579,7 @@ ValueTree BackdraftProcessor::savePresetTree() const
     t.setProperty ("length", lengthParam->load(), nullptr);
     t.setProperty ("mode", modeParam->load(), nullptr);
     for (int i = 0; i < numFx; ++i) t.setProperty (fxId (i), fxParam[i]->load(), nullptr);
+    for (int i = 0; i < numEdit; ++i) t.setProperty (editId (i), editParam[i]->load(), nullptr);
     return t;
 }
 
@@ -514,6 +589,8 @@ void BackdraftProcessor::loadPresetTree (const ValueTree& t, const String& name)
     setParam (apvts, "length", (float) t.getProperty ("length", 4));
     setParam (apvts, "mode", (float) t.getProperty ("mode", 0));
     for (int i = 0; i < numFx; ++i) setParam (apvts, fxId (i), (float) t.getProperty (fxId (i), 0));
+    static const float defs[numEdit] = { 100.0f, 0.0f, 50.0f, 0.0f, 100.0f, -1.0f };
+    for (int i = 0; i < numEdit; ++i) setParam (apvts, editId (i), (float) t.getProperty (editId (i), defs[i]));
     presetName = name;
     currentPreset = -1;
     lastRequested = currentSettings();
@@ -532,6 +609,9 @@ void BackdraftProcessor::getStateInformation (MemoryBlock& dest)
     state.setProperty ("presetName", presetName, nullptr);
     state.setProperty ("presetDirty", presetDirty.load(), nullptr);
     state.setProperty ("loop", loop.load(), nullptr);
+    state.setProperty ("listenSolo", listenSolo.load(), nullptr);
+    state.setProperty ("autoStart", autoStart.load(), nullptr);
+    state.setProperty ("autoStop", autoStop.load(), nullptr);
     {
         const ScopedLock sl (sourceLock);
         state.setProperty ("sourcePath", srcPath, nullptr);
@@ -559,6 +639,9 @@ void BackdraftProcessor::setStateInformation (const void* data, int size)
         presetDirty   = (bool) t.getProperty ("presetDirty", false);
         ++presetSerial;
         loop          = (bool) t.getProperty ("loop", false);
+        listenSolo    = (bool) t.getProperty ("listenSolo", true);
+        autoStart     = (bool) t.getProperty ("autoStart", true);
+        autoStop      = (bool) t.getProperty ("autoStop", true);
         for (auto& x : ccMap) x = -1;
         for (auto& e : StringArray::fromTokens (t.getProperty ("midiMap").toString(), ";", ""))
         {

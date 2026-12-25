@@ -6,14 +6,20 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(Backdraft VERSION 1.1.4)
+project(Backdraft VERSION 1.2.0)
 
 include(FetchContent)
-FetchContent_Declare(JUCE
-  GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-  GIT_TAG 8.0.15
-  GIT_SHALLOW ON)
-FetchContent_MakeAvailable(JUCE)
+# JUCE 8.0.15 : dossier JUCE/ local, ou -DJUCE_DIR=..., sinon archive zip (pas besoin de git)
+if(DEFINED JUCE_DIR AND EXISTS "${JUCE_DIR}/CMakeLists.txt")
+  add_subdirectory("${JUCE_DIR}" JUCE)
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/JUCE/CMakeLists.txt")
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/JUCE" JUCE)
+else()
+  FetchContent_Declare(JUCE
+    URL https://github.com/juce-framework/JUCE/archive/refs/tags/8.0.15.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(JUCE)
+endif()
 
 juce_add_binary_data(BackdraftAssets SOURCES
   logo/NineHandsLogoWhite.svg
@@ -21,6 +27,7 @@ juce_add_binary_data(BackdraftAssets SOURCES
   assets/knob_shadow.png assets/knob_crown.png assets/knob_cap.png assets/knob_marker.png assets/knob_highlight.png)
 
 juce_add_plugin(Backdraft
+  VERSION ${PROJECT_VERSION}
   COMPANY_NAME "Nine Hands DSP"
   PLUGIN_MANUFACTURER_CODE Wiga
   PLUGIN_CODE WgBd

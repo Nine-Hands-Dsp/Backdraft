@@ -34,7 +34,7 @@ src = shot("ui_75.png")
 k = src.width / 680.0                                  # repère de l'interface : 680 x 700 unités
 
 # ---------- capture annotée ----------
-marks = [(1, 312, 27), (2, 480, 27), (3, 650, 27), (4, 340, 112), (5, 600, 112), (6, 240, 190), (7, 602, 205),
+marks = [(1, 312, 27), (2, 480, 27), (3, 650, 27), (4, 340, 112), (5, 622, 112), (14, 532, 112), (6, 240, 190), (7, 602, 205),
          (8, 66, 238), (9, 132, 238), (10, 540, 238), (11, 624, 238), (12, 236, 470), (13, 70, 650)]
 ann = src.copy(); dr = ImageDraw.Draw(ann)
 fnt = ImageFont.truetype(os.path.join(FONTS, "Poppins-Bold.ttf"), int(15 * k))
@@ -45,7 +45,8 @@ for n, x, y in marks:
 annotated = os.path.join(TMP, "annotated.png"); ann.save(annotated)
 
 def crop_u(im, box): return im.crop(tuple(int(v * k) for v in box))
-disp_rec = os.path.join(TMP, "rec.png"); crop_u(shot("ui_capture.png"), (15, 65, 665, 289)).save(disp_rec)
+disp_rec = os.path.join(TMP, "rec.png"); crop_u(shot("ui_armed.png"), (15, 65, 665, 289)).save(disp_rec)
+disp_edit = os.path.join(TMP, "edit.png"); crop_u(shot("ui_edit.png"), (15, 65, 665, 289)).save(disp_edit)
 disp_empty = os.path.join(TMP, "empty.png")
 e = shot("ui_empty.png"); ke = e.width / 680.0
 e.crop(tuple(int(v * ke) for v in (15, 65, 665, 289))).resize((int(650 * k), int(224 * k))).save(disp_empty)
@@ -111,13 +112,15 @@ f = [NextPageTemplate("p"), Spacer(1, 1), PageBreak()]
 
 # ---------- 1. Présentation ----------
 f.append(P("1. Présentation", "h1"))
-f += [P("<b>Backdraft</b> fabrique en un clic une <b>montée de reverb inversée</b> (« reverse reverb », « riser ») à partir d'une phrase : une voix, une guitare, un synthé. Il s'inspire d'<b></b> : plus besoin d'exporter la phrase, la retourner, ajouter une reverb, exporter à nouveau et retourner le résultat. Backdraft fait tout ce travail lui-même et vous donne le riser fini, à glisser dans la timeline."),
+f += [P("<b>Backdraft</b> fabrique en un clic une <b>montée de reverb inversée</b> (« reverse reverb », « riser ») à partir d'une phrase : une voix, une guitare, un synthé. Plus besoin d'exporter la phrase, la retourner, ajouter une reverb, exporter à nouveau et retourner le résultat. Backdraft fait tout ce travail lui-même et vous donne le riser fini, à glisser dans la timeline."),
       P("Le nom vient du « backdraft » des pompiers : l'appel d'air qui aspire avant l'embrasement. C'est exactement l'effet d'un riser : un souffle qui monte et qui s'arrête pile au moment où la phrase démarre.")]
 f.append(P("Ce que Backdraft sait faire", "h2"))
 f += bullets(["Capturer ce qui passe sur la piste (<b>CAPTURE</b>) ou charger un fichier audio (<b>IMPORT</b>, ou glisser-déposer sur l'écran).",
               "Calculer le riser : longueur calée sur le tempo du projet, de 1 temps à 8 mesures (potard <b>REVERSE</b>).",
               "Mode <b>VOX</b> avec anti-sifflantes automatique, ou <b>INST</b> pour les instruments.",
               "Six effets en un clic : PHONE, LO-FI, CHORUS, REVERB, DRIVE, TREMOLO.",
+              "Page <b>EDIT</b> : longueur de la queue, couleur, forme de la montée, silence avant la phrase, largeur stéréo et niveau.",
+              "Capture <b>automatique</b> : elle démarre quand le son arrive et s'arrête toute seule sur le silence.",
               "Écouter le résultat (<b>LISTEN</b>, <b>LOOP</b>) puis le glisser dans Reaper (<b>DRAG</b>).",
               "13 presets d'usine, vos propres presets, MIDI Learn sur tous les réglages."])
 
@@ -145,16 +148,18 @@ ov = [["N°", "Élément", "Rôle"],
       ["8, 9", "LISTEN, LOOP", "Écoute de la montée puis de la phrase ; LOOP la répète."],
       ["10, 11", "CAPTURE, IMPORT", "Source du riser : la piste en direct ou un fichier audio."],
       ["12", "REVERSE", "Longueur de la montée, en temps et mesures du projet."],
-      ["13", "Effets", "PHONE, LO-FI, CHORUS, REVERB, DRIVE, TREMOLO, cumulables."]]
+      ["13", "Effets", "PHONE, LO-FI, CHORUS, REVERB, DRIVE, TREMOLO, cumulables."],
+      ["14", "EDIT", "Bascule l'écran entre la forme de la montée et ses réglages fins (section 5)."]]
 f.append(table(ov, [12 * mm, 34 * mm, W - 46 * mm]))
 f.append(PageBreak())
 
 # ---------- 4. Source ----------
 f.append(P("4. Donner une phrase à Backdraft", "h1"))
 f.append(side([P("CAPTURE : la piste en direct", "h2"),
-               P("Lancez la lecture un peu avant la phrase, cliquez <b>CAPTURE</b> : le point rouge devient un carré, l'écran affiche la prise en rouge avec sa durée (REC). Cliquez <b>STOP</b> après la phrase (ou au moins après ses premiers mots). La prise s'arrête d'elle-même au bout de 30 s."),
+               P("Cliquez <b>CAPTURE</b> : la capture est <b>armée</b> (ARMED, WAITING FOR SIGNAL). Lancez la lecture : l'enregistrement démarre tout seul dès que le son arrive, en gardant les 100 ms qui précèdent pour ne jamais couper l'attaque, et s'arrête tout seul après 1,2 s de silence. Pendant la prise, l'écran l'affiche en rouge avec sa durée (REC). Un clic sur <b>STOP</b> l'arrête plus tôt, <b>CANCEL</b> annule une capture armée. La prise s'arrête d'elle-même au bout de 30 s."),
+               P("Menu &gt; <b>Capture</b> : <b>Auto Start On Signal</b> et <b>Auto Stop On Silence</b> désactivent ces automatismes (la capture démarre alors au clic et s'arrête sur STOP)."),
                P("Le silence au début et à la fin est retiré automatiquement : seul le début réel de la phrase compte. Chaque prise est enregistrée en WAV dans <b>Documents/Nine Hands DSP/Backdraft/Captures</b> et rechargée avec le projet.")],
-              disp_rec, "Capture en cours."))
+              disp_rec, "Capture armée : elle attend le son."))
 f.append(side([P("IMPORT : un fichier", "h2"),
                P("Cliquez <b>IMPORT</b> (ou menu &gt; Import audio file...) et choisissez un fichier WAV, AIFF, FLAC, MP3 ou OGG. Vous pouvez aussi <b>glisser un fichier sur la fenêtre</b> depuis l'explorateur ou depuis Reaper. Le fichier est converti au taux d'échantillonnage du projet ; les 30 premières secondes sont gardées.")],
               disp_empty, "Sans phrase, l'écran invite à capturer ou importer."))
@@ -163,7 +168,18 @@ f.append(P("Le riser est recalculé tout seul après chaque changement (phrase, 
 # ---------- 5. Réglages ----------
 f.append(P("5. Les réglages", "h1"))
 f.append(P("REVERSE", "h2"))
-f.append(P("Le grand potard choisit la longueur de la montée : <b>1 BEAT, 2 BEATS, 1 BAR, 2 BARS, 4 BARS, 8 BARS</b> (une mesure = 4 temps). La durée suit le tempo du projet : 4 BARS à 120 BPM = 8 secondes. Le potard est <b>cranté</b> : glissez verticalement, il résiste un peu puis saute au cran suivant (Maj : plus de course par cran) ; molette : un cran par mouvement ; double-clic : 4 BARS. La reverb est réglée d'après cette longueur pour que sa queue garde du corps sur toute la montée."))
+f.append(P("Le grand potard choisit la longueur de la montée : <b>1 BEAT, 2 BEATS, 1 BAR, 2 BARS, 4 BARS, 8 BARS</b> (une mesure = 4 temps). La durée suit le tempo du projet, affiché sous le potard : 4 BARS à 120 BPM = 8 secondes. La grille sous la montée marque chaque temps et, plus fort, chaque mesure. Le potard est <b>cranté</b> : glissez verticalement, il résiste un peu puis saute au cran suivant (Maj : plus de course par cran) ; molette : un cran par mouvement ; double-clic : 4 BARS. La reverb est réglée d'après cette longueur pour que sa queue garde du corps sur toute la montée."))
+f.append(P("Page EDIT", "h2"))
+f.append(img(disp_edit, W * 0.72))
+f.append(table([["Réglage", "Plage", "Rôle"],
+                ["DECAY", "50 à 200 %", "Longueur de la queue de reverb : en dessous de 100 %, la montée naît plus tard et reste plus sèche ; au-dessus, elle remplit toute la durée."],
+                ["TONE", "Dark 100 … Bright 100", "Couleur de la montée : plus sombre ou plus brillante (neutre au milieu)."],
+                ["CURVE", "Early … Late", "Forme de la montée : présente dès le début (Early), régulière (Even) ou qui explose à la fin (Late)."],
+                ["GAP", "0 à 250 ms", "Silence entre la fin de la montée et la phrase, pour que l'attaque respire. Le fichier garde sa longueur calée sur le tempo ; la zone du silence apparaît assombrie sous la montée."],
+                ["WIDTH", "0 à 200 %", "Largeur stéréo de la montée : mono à 0 %, très large à 200 %."],
+                ["LEVEL", "-24 à 0 dB", "Niveau de crête du riser (-1 dB par défaut)."]],
+               [18 * mm, 32 * mm, W - 50 * mm]))
+f.append(P("Glisser horizontalement (Maj : réglage fin), clic sur la piste pour y sauter, molette, double-clic : valeur par défaut, clic droit : MIDI Learn. Tous ces réglages sont automatisables.", "small"))
 f.append(P("VOX / INST", "h2"))
 f += bullets(["<b>VOX</b> : coupe le grave sous 170 Hz, légère présence, et <b>anti-sifflantes automatique</b> : Backdraft repère les « S », « CH », « T » (énergie au-dessus de 4,8 kHz) et ne baisse les aigus que pendant ces sons, pour qu'ils ne sifflent pas à l'envers dans la montée. Le reste de la phrase garde tout son éclat.",
               "<b>INST</b> : pour une guitare, un piano, un synthé : coupe seulement sous 60 Hz, pas d'anti-sifflantes, reverb un peu plus claire et plus courte."])
@@ -181,14 +197,14 @@ f.append(P("Les effets se cumulent (ordre : PHONE, LO-FI, CHORUS, REVERB, DRIVE,
 
 # ---------- 6. Écoute et glisser ----------
 f.append(P("6. Écouter et poser le riser", "h1"))
-f.append(side([P("<b>LISTEN</b> joue la montée puis le début de la phrase d'origine (4 s), mélangés au son de la piste, dans la sortie du plugin ; un second clic l'arrête. Un trait blanc suit la lecture et la ligne de fin s'allume quand la phrase arrive. <b>LOOP</b> répète l'écoute."),
+f.append(side([P("<b>LISTEN</b> (ou un double-clic sur la montée) joue la montée puis le début de la phrase d'origine (4 s) dans la sortie du plugin ; un second clic l'arrête. Par défaut l'écoute est <b>solo</b> : le son de la piste s'efface le temps de l'écoute (menu &gt; <b>Listen Solo</b> pour le garder mélangé). Un trait blanc suit la lecture et la ligne de fin s'allume quand la phrase arrive. <b>LOOP</b> répète l'écoute."),
                P("<b>DRAG</b> : cliquez sur la pastille DRAG (ou sur la forme d'onde) et faites glisser vers la timeline de Reaper. Le riser est écrit en WAV 24 bits dans <b>Documents/Nine Hands DSP/Backdraft/Risers</b> (nom : preset, longueur, tempo, heure)."),
                P("<b>Placement</b> : la montée finit exactement là où la phrase commence. Posez donc le fichier de façon que sa <b>fin</b> tombe sur le début de la phrase (dans Reaper, alignez le bord droit de l'objet sur l'attaque, ou placez son début une durée REVERSE plus tôt).")],
               disp_listen, "Écoute en cours, effets CHORUS, REVERB, DRIVE et TREMOLO allumés."))
 
 # ---------- 7. MIDI ----------
 f.append(P("7. MIDI et automation", "h1"))
-f += bullets(["Tous les réglages sont automatisables dans le DAW : Reverse length, Mode, Phone, Lo-fi, Chorus, Reverb, Drive, Tremolo.",
+f += bullets(["Tous les réglages sont automatisables dans le DAW : Reverse Length, Mode (Vocal / Instrument), Phone, Lo-Fi, Chorus, Reverb, Drive, Tremolo, Decay, Tone, Curve, Gap, Width, Level.",
               "<b>MIDI Learn</b> : clic droit sur le potard REVERSE, sur VOX / INST ou sur un effet &gt; <b>MIDI Learn</b>, puis bougez le bouton ou la pédale MIDI. La ligne d'état affiche MIDI LEARN puis le CC appris. <b>Clear MIDI</b> retire l'assignation ; menu &gt; MIDI &gt; <b>Clear all MIDI</b> les retire toutes.",
               "Aucun CC n'est assigné par défaut. Les assignations sont sauvegardées avec le projet. Une pédale d'expression est apprise sur toute sa course réelle."])
 
@@ -232,9 +248,9 @@ f.append(KeepTogether([P("11. Caractéristiques techniques", "h1"), table([
     ["Format", "VST3 (Windows 64 bits, macOS universel), mono ou stéréo ; le signal de la piste passe sans modification, aucune latence"],
     ["Source", "capture de la piste jusqu'à 30 s, ou fichier WAV / AIFF / FLAC / MP3 / OGG (30 s), converti au taux du projet"],
     ["Montée", "1 temps à 8 mesures selon le tempo du projet ; attaque de la phrase (0,35 à 1,6 s) retournée dans une reverb FDN 8 lignes (matrice de Householder, diffusion d'entrée, amortissement des aigus), queue retournée"],
-    ["Reverb", "RT60 = 2 x la longueur + 1,2 s (2,5 à 40 s)"],
+    ["Reverb", "RT60 = (2 x la longueur + 1,2 s) x DECAY (1,5 à 60 s)"],
     ["Anti-sifflantes", "VOX : détection 4,8 kHz, atténuation des aigus pendant les sifflantes seulement"],
-    ["Sortie", "riser normalisé à −1 dBFS crête, WAV 24 bits stéréo"],
+    ["Sortie", "riser normalisé à LEVEL (−1 dBFS crête par défaut), WAV 24 bits stéréo, longueur exacte en temps du projet (GAP compris)"],
     ["MIDI", "MIDI Learn sur tous les réglages, aucun CC par défaut"],
     ["Fenêtre", "60 / 75 / 100 %, jusqu'à 150 %, jamais sous 60 % ; anti-gel v2 sous Windows"]],
     [28 * mm, W - 28 * mm], header=False)]))

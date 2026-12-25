@@ -1,5 +1,23 @@
 # Backdraft - historique des modifications
 
+## 1.2.0 (25 déc. 2026)
+- Nouvelle page EDIT dans l'écran (bouton EDIT à côté de RESET) : six réglages fins de la montée, tous automatisables et assignables en MIDI.
+  - DECAY : longueur de la queue (50 à 200 %).
+  - TONE : montée plus sombre ou plus brillante.
+  - CURVE : montée précoce, régulière ou tardive.
+  - GAP : court silence (jusqu'à 250 ms) entre la fin de la montée et la phrase ; le fichier garde sa longueur calée sur le tempo.
+  - WIDTH : largeur stéréo, de mono à très large.
+  - LEVEL : niveau de crête du riser (-24 à 0 dB).
+- CAPTURE automatique : un clic arme la capture, l'enregistrement démarre tout seul quand le son arrive (l'attaque n'est jamais coupée) et s'arrête tout seul après 1,2 s de silence. Un nouveau clic annule ou arrête. Les deux automatismes se désactivent dans le menu > Capture.
+- Écoute solo : pendant LISTEN, le son de la piste s'efface pour n'entendre que le riser puis la phrase (menu > Listen Solo pour revenir au mélange).
+- Grille de temps sous la montée (un trait par temps, plus marqué à chaque mesure) et tempo du projet affiché sous REVERSE.
+- Double-clic sur la montée : écoute.
+- Grave du riser nettoyé et queue de reverb plus douce et plus dense.
+- Presets d'usine retravaillés avec les nouveaux réglages.
+- Correction : le choix du mode s'affichait sans nom dans le DAW ; il s'appelle maintenant « Vocal » / « Instrument ».
+- Noms des réglages avec une majuscule à chaque mot (Reverse Length, Lo-Fi…).
+- Plus de cadre autour du bouton de sauvegarde, de la barre de presets ni du bouton DRAG.
+
 ## 1.1.4 (25 déc. 2026)
 - Barre de presets : les flèches ◀ ▶ restent toujours affichées, même pendant un réglage, et un clic agit aussi à ce moment-là.
 - Le menu des presets s'ouvre centré sur la barre.

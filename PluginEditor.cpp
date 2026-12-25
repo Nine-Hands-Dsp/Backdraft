@@ -188,18 +188,50 @@ Rectangle<float> BackdraftEditor::zoneRect (Zone z) const
         case zLoop:    return { 100.0f, kRowY - 12.0f, 62.0f, 24.0f };
         case zCapture: return { 486.0f, kRowY - 12.0f, 92.0f, 24.0f };
         case zImport:  return { 580.0f, kRowY - 12.0f, 76.0f, 24.0f };
-        case zDrag:    return kDragPill;
-        case zWave:    return kWave.expanded (6.0f, 0.0f);
+        case zDrag:    return editPage ? Rectangle<float>() : kDragPill;
+        case zWave:    return editPage ? Rectangle<float>() : kWave.expanded (6.0f, 0.0f);
+        case zEdit:    return { 498.0f, 76.0f, 66.0f, 24.0f };
         default: break;
     }
     if (z >= zFx0 && z <= zFx5) return fxRect ((int) z - (int) zFx0);
+    if (z >= zSl0 && z <= zSl5) return editPage ? sliderRect ((int) z - (int) zSl0) : Rectangle<float>();
     return {};
+}
+
+// page EDIT : deux colonnes de trois réglages dans l'écran
+Rectangle<float> BackdraftEditor::sliderRect (int i) const
+{
+    const float x = (i < 3) ? 44.0f : 362.0f;
+    const float y = 112.0f + 40.0f * (float) (i % 3);
+    return { x, y, 274.0f, 34.0f };
+}
+
+Rectangle<float> BackdraftEditor::sliderTrack (int i) const
+{
+    const auto r = sliderRect (i);
+    return { r.getX(), r.getY() + 24.0f, r.getWidth(), 2.0f };
+}
+
+RangedAudioParameter* BackdraftEditor::editParamAt (int i) const { return proc.apvts.getParameter (BackdraftProcessor::editId (i)); }
+
+String BackdraftEditor::editValueText (int i) const
+{
+    const float v = proc.editParam[i]->load();
+    switch (i)
+    {
+        case 0:  return String (roundToInt (v)) + " %";
+        case 1:  return v == 0.0f ? String ("Neutral") : (v < 0 ? "Dark " + String (roundToInt (-v)) : "Bright " + String (roundToInt (v)));
+        case 2:  return v < 45.0f ? "Early " + String (roundToInt (50 - v)) : v > 55.0f ? "Late " + String (roundToInt (v - 50)) : String ("Even");
+        case 3:  return v < 0.5f ? String ("Off") : String (roundToInt (v)) + " ms";
+        case 4:  return v < 0.5f ? String ("Mono") : String (roundToInt (v)) + " %";
+        default: return String (v, 1) + " dB";
+    }
 }
 
 BackdraftEditor::Zone BackdraftEditor::zoneAt (Point<float> p) const
 {
     const auto u = p / sc();
-    for (int z = zPreset; z <= zFx5; ++z)
+    for (int z = zPreset; z <= zSl5; ++z)
         if (zoneRect ((Zone) z).contains (u)) return (Zone) z;
     return zNone;
 }
@@ -315,14 +347,9 @@ void BackdraftEditor::rebuildBackground()
     // barre du haut : cadres fixes (presets, sauvegarde)
     auto box = [&] (Rectangle<float> r)
     {
-        g.setColour (Colour (14, 14, 16)); g.fillRoundedRectangle (R (r), 5.0f * s);
-        g.setColour (Colour (78, 78, 84)); g.drawRoundedRectangle (R (r).reduced (0.4f * s), 5.0f * s, 0.8f * s);
+        g.setColour (Colour (13, 13, 15)); g.fillRoundedRectangle (R (r), r.getHeight() * 0.5f * s);   // pastille sans contour
     };
     box (kPreset);
-    box (kSave);
-    g.setColour (Colour (78, 78, 84));
-    g.fillRect (R ({ kPreset.getRight() - 74.0f, kPreset.getY(), 0.8f, kPreset.getHeight() }));
-    g.fillRect (R ({ kPreset.getRight() - 37.0f, kPreset.getY(), 0.8f, kPreset.getHeight() }));
     // onglet VOX / INST
     g.setColour (Colour (12, 12, 14));
     g.fillRoundedRectangle (R ({ 285.0f, 68.0f, 110.0f, 29.0f }), 5.0f * s);
@@ -426,7 +453,7 @@ void BackdraftEditor::drawTopBar (Graphics& g)
         g.drawRoundedRectangle (Rectangle<float> (13 * s, 13 * s).withCentre (c), 1.5f * s, 1.1f * s);
         g.drawRect (Rectangle<float> (c.x - 3.5f * s, c.y - 6.5f * s, 6.0f * s, 4.0f * s), 1.0f * s);
         g.fillRect (Rectangle<float> (c.x + 2.0f * s, c.y + 1.5f * s, 4.0f * s, 4.0f * s));
-        g.setColour (Colour (14, 14, 16));
+        g.setColour (Colour (0xff141416));
         g.fillRect (Rectangle<float> (c.x + 2.6f * s, c.y + 2.1f * s, 2.8f * s, 2.8f * s));
         g.setColour (col);
         g.drawLine (c.x + 4.0f * s, c.y + 2.6f * s, c.x + 4.0f * s, c.y + 8.6f * s, 1.1f * s);
@@ -478,12 +505,40 @@ void BackdraftEditor::drawDisplay (Graphics& g)
         g.fillPath (a);
     }
 
+    // EDIT : bascule l'écran entre la forme d'onde et les réglages fins
+    {
+        const Colour c = editPage ? kEmber : (hover == zEdit ? kLight : kGrey);
+        const auto fe = font (2, 11.5f);
+        drawSpaced (g, "EDIT", fe, 562.0f, 88.5f, 1.5f, Justification::right, c);
+        const float we = spacedWidth ("EDIT", fe, 1.5f) / s;
+        const float ix = 562.0f - we - 13.0f;
+        g.setColour (c);
+        for (int k = 0; k < 3; ++k)               // icône : trois curseurs
+        {
+            const float yy = 83.5f + 5.0f * k, kx = ix + (k == 1 ? 2.5f : k == 0 ? -2.0f : 0.5f);
+            g.fillRect (U (ix - 5.0f, yy - 0.5f, 10.0f, 1.0f));
+            g.fillEllipse (U (kx - 1.6f, yy - 1.6f, 3.2f, 3.2f));
+        }
+    }
+
     // forme d'onde
     auto r = proc.currentRiser();
     const int capState = proc.captureState.load();
     const auto wv = U (kWave.getX(), kWave.getY(), kWave.getWidth(), kWave.getHeight());
     const float cy = wv.getCentreY(), amp = 37.0f * s;
-    if (capState == 1)
+    if (editPage && capState == 0) { drawEditPage (g); }
+    else if (capState == 2)
+    {
+        // capture armée : elle démarre toute seule dès que le signal arrive
+        const float lv = jlimit (0.0f, 1.0f, std::pow (proc.captureLevel() / BackdraftProcessor::kArmThreshold, 0.5f));
+        g.setColour (Colours::white.withAlpha (0.10f));
+        g.fillRect (Rectangle<float> (wv.getX(), cy - 0.5f * s, wv.getWidth(), 1.0f * s));
+        g.setColour (kRec.withAlpha (0.75f));
+        g.fillRect (Rectangle<float> (wv.getX(), cy - 0.5f * s, wv.getWidth() * lv, 1.0f * s));
+        drawSpaced (g, "ARMED  WAITING FOR SIGNAL", font (2, 11.5f), kUW * 0.5f, 140.0f, 1.8f, Justification::horizontallyCentred, kRec.withAlpha (0.55f + 0.45f * recBlink));
+        drawSpaced (g, "start playback : recording starts and stops by itself", font (1, 10.5f), kUW * 0.5f, 196.0f, 0.6f, Justification::horizontallyCentred, kGrey.withAlpha (0.8f));
+    }
+    else if (capState == 1)
     {
         // capture en cours : enveloppe en direct, en rouge
         const int n = (int) liveWave.size();
@@ -516,6 +571,7 @@ void BackdraftEditor::drawDisplay (Graphics& g)
             g.fillRect (Rectangle<float> (380.0f * s, 380.0f * s).withCentre (gc));
             g.restoreState();
         }
+        drawGrid (g, wv, (int) std::round (lengthBeats (r->settings.lengthIdx)), (float) r->swellLength / (float) jmax (1, r->riserLength));
         const int n = (int) r->peaks.size();
         const bool listen = proc.listening.load();
         const float played = listen ? (float) proc.playPos.load() / (float) jmax (1, r->riserLength) : 2.0f;
@@ -556,15 +612,14 @@ void BackdraftEditor::drawDisplay (Graphics& g)
         g.drawRoundedRectangle (U (kDisplay.getX() + 4, kDisplay.getY() + 4, kDisplay.getWidth() - 8, 140.0f), 8.0f * s, 1.2f * s);
     }
 
-    // DRAG
+    // DRAG (forme d'onde seulement)
+    if (! editPage || capState != 0)
     {
         const auto pr = U (kDragPill.getX(), kDragPill.getY(), kDragPill.getWidth(), kDragPill.getHeight());
         const bool on = r != nullptr && capState == 0;
         const bool hv = hover == zDrag && on;
-        g.setColour (Colour (24, 24, 27));
-        g.fillRoundedRectangle (pr, 7.0f * s);
-        g.setColour (hv ? kEmber.withAlpha (0.8f) : Colour (70, 70, 76));
-        g.drawRoundedRectangle (pr.reduced (0.4f * s), 7.0f * s, 0.8f * s);
+        g.setColour (hv ? Colour (34, 30, 28) : Colour (24, 24, 27));             // pastille sans contour, un peu plus claire au survol
+        g.fillRoundedRectangle (pr, pr.getHeight() * 0.5f);
         const Colour dc = on ? Colour (150, 150, 156) : Colour (70, 70, 76);
         g.setColour (dc);
         for (int rr = 0; rr < 3; ++rr)
@@ -621,8 +676,8 @@ void BackdraftEditor::drawDisplay (Graphics& g)
         Path ar; ar.addTriangle ((ia - 3.0f) * s, (kRowY - 1.0f) * s, (ia + 3.0f) * s, (kRowY - 1.0f) * s, ia * s, (kRowY + 2.5f) * s);
         g.fillPath (ar);
 
-        const bool rec = capState == 1;
-        const String capT = rec ? "STOP" : "CAPTURE";
+        const bool rec = capState != 0;
+        const String capT = capState == 1 ? "STOP" : capState == 2 ? "CANCEL" : "CAPTURE";
         const float capRight = ia - 16.0f;
         drawSpaced (g, capT, fi, capRight, kRowY + 0.5f, 1.5f, Justification::right, rec ? kRec : (hover == zCapture ? Colours::white : kLight));
         const float wCap = spacedWidth (capT, fi, 1.5f) / s;
@@ -637,6 +692,68 @@ void BackdraftEditor::drawDisplay (Graphics& g)
     }
 }
 
+// page EDIT : six réglages fins de la montée, sans cadre (piste fine, curseur rond)
+void BackdraftEditor::drawEditPage (Graphics& g)
+{
+    const float s = sc();
+    static const char* names[BackdraftProcessor::numEdit] = { "DECAY", "TONE", "CURVE", "GAP", "WIDTH", "LEVEL" };
+    const auto fl = font (2, 11.0f), fv = font (2, 11.0f);
+    for (int i = 0; i < BackdraftProcessor::numEdit; ++i)
+    {
+        auto* prm = editParamAt (i);
+        if (prm == nullptr) continue;
+        const auto r = sliderRect (i);
+        const bool hv = hover == (Zone) (zSl0 + i) || pressZone == (Zone) (zSl0 + i);
+        drawSpaced (g, names[i], fl, r.getX(), r.getY() + 9.0f, 1.5f, Justification::left, hv ? kLight : kGrey);
+        {
+            Graphics::ScopedSaveState ss (g);
+            g.setColour (Colour (214, 214, 218));
+            g.setFont (fv);
+            nhstatus::draw (g, editValueText (i), U (r.getX(), r.getY(), r.getWidth(), 18.0f), Justification::right);
+        }
+        const auto tr = sliderTrack (i);
+        const auto t = U (tr.getX(), tr.getY(), tr.getWidth(), tr.getHeight());
+        g.setColour (Colours::white.withAlpha (0.09f));
+        g.fillRoundedRectangle (t, t.getHeight() * 0.5f);
+        const float v = prm->getValue();
+        const float from = (i == 1) ? 0.5f : 0.0f;                     // TONE part du milieu
+        const float x0 = t.getX() + t.getWidth() * jmin (from, v), x1 = t.getX() + t.getWidth() * jmax (from, v);
+        ColourGradient cg (emberAt (0.35f), t.getX(), 0, emberAt (1.0f), t.getRight(), 0, false);
+        g.setGradientFill (cg);
+        g.fillRoundedRectangle (Rectangle<float> (x0, t.getY(), jmax (1.0f, x1 - x0), t.getHeight()), t.getHeight() * 0.5f);
+        if (i == 1) { g.setColour (Colours::white.withAlpha (0.25f)); g.fillRect (Rectangle<float> (t.getCentreX() - 0.5f * s, t.getY() - 3.0f * s, 1.0f * s, t.getHeight() + 6.0f * s)); }
+        const Point<float> th (t.getX() + t.getWidth() * v, t.getCentreY());
+        const float tr2 = (hv ? 5.5f : 4.8f) * s;
+        g.setColour (Colours::black.withAlpha (0.45f));
+        g.fillEllipse (Rectangle<float> (tr2 * 2, tr2 * 2).withCentre (th.translated (0.8f * s, 0.8f * s)));   // ombre à 45° vers le bas à droite
+        ColourGradient kg (Colour (236, 236, 240), th.x - tr2 * 0.7f, th.y - tr2 * 0.7f, Colour (150, 150, 156), th.x + tr2 * 0.7f, th.y + tr2 * 0.7f, false);
+        g.setGradientFill (kg);
+        g.fillEllipse (Rectangle<float> (tr2 * 2, tr2 * 2).withCentre (th));
+    }
+}
+
+// grille de temps sous la montée : un trait par temps, plus marqué à chaque mesure ; zone du GAP assombrie
+void BackdraftEditor::drawGrid (Graphics& g, Rectangle<float> wv, int beats, float swellEnd)
+{
+    const float s = sc();
+    if (beats >= 1 && beats <= 32)
+        for (int b = 0; b <= beats; ++b)
+        {
+            const float x = wv.getX() + wv.getWidth() * (float) b / (float) beats;
+            const bool bar = (b % 4) == 0;
+            g.setColour (Colours::white.withAlpha (bar ? 0.085f : 0.04f));
+            g.fillRect (Rectangle<float> (x - 0.4f * s, wv.getY() + (bar ? 2.0f : 14.0f) * s, 0.8f * s, wv.getHeight() - (bar ? 4.0f : 28.0f) * s));
+        }
+    if (swellEnd < 0.999f)
+    {
+        const float gx = wv.getX() + wv.getWidth() * swellEnd;
+        g.setColour (Colours::black.withAlpha (0.25f));
+        g.fillRect (Rectangle<float> (gx, wv.getY(), wv.getRight() - gx, wv.getHeight()));
+        if ((wv.getRight() - gx) / s > 22.0f)
+            drawSpaced (g, "GAP", font (2, 9.0f), (gx / s + wv.getRight() / s) * 0.5f, kWave.getBottom() - 6.0f, 1.0f, Justification::horizontallyCentred, kGrey.withAlpha (0.8f));
+    }
+}
+
 void BackdraftEditor::drawKnobArea (Graphics& g)
 {
     const int li = jlimit (0, numLengths - 1, (int) std::round (proc.lengthParam->load()));
@@ -647,6 +764,10 @@ void BackdraftEditor::drawKnobArea (Graphics& g)
     const float x0 = kKnobC.x - (w1 + 7.0f + w2) * 0.5f;
     drawSpaced (g, "REVERSE", fl, x0, kLabelY, 1.5f, Justification::left, Colour (226, 226, 230));
     drawSpaced (g, val, fv, x0 + w1 + 7.0f, kLabelY, 1.5f, Justification::left, Colour (120, 120, 126));
+    // tempo du projet utilisé pour la longueur
+    const double bpm = proc.hostBpm.load();
+    drawSpaced (g, String (bpm, std::abs (bpm - std::round (bpm)) < 0.05 ? 0 : 1) + " BPM", font (2, 10.0f), kKnobC.x, kLabelY + 22.0f, 1.5f,
+                Justification::horizontallyCentred, Colour (96, 96, 102));
 }
 
 void BackdraftEditor::drawEffects (Graphics& g)
@@ -685,6 +806,7 @@ void BackdraftEditor::mouseMove (const MouseEvent& e)
     const auto z = zoneAt (e.position);
     if (z != hover) { hover = z; repaint(); }
     setMouseCursor (z == zDrag && proc.currentRiser() != nullptr ? MouseCursor::DraggingHandCursor
+                    : (z >= zSl0 && z <= zSl5) ? MouseCursor::LeftRightResizeCursor
                     : z != zNone ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
 }
 
@@ -698,8 +820,9 @@ void BackdraftEditor::mouseDown (const MouseEvent& e)
 
     if (e.mods.isPopupMenu())
     {
-        if (z >= zFx0 && z <= zFx5) { const int i = (int) z - (int) zFx0; String n (fxName (i)); showParamMidiMenu (fxId (i), n.substring (0, 1) + n.substring (1).toLowerCase()); }
-        else if (z == zVox || z == zInst) showParamMidiMenu ("mode", " / Inst");
+        if (z >= zFx0 && z <= zFx5) { const int i = (int) z - (int) zFx0; showParamMidiMenu (fxId (i), proc.apvts.getParameter (fxId (i))->getName (40)); }
+        else if (z >= zSl0 && z <= zSl5) { const int i = (int) z - (int) zSl0; showParamMidiMenu (BackdraftProcessor::editId (i), editParamAt (i)->getName (40)); }
+        else if (z == zVox || z == zInst) showParamMidiMenu ("mode", "Vocal / Instrument");
         else showMainMenu();
         return;
     }
@@ -717,18 +840,68 @@ void BackdraftEditor::mouseDown (const MouseEvent& e)
         case zLoop:    proc.loop = ! proc.loop.load(); showStatus (proc.loop.load() ? "LOOP ON" : "LOOP OFF"); break;
         case zCapture:
             if (proc.captureState.load() == 1) { proc.stopCapture(); showStatus ("CAPTURE DONE  " + String (proc.captureSeconds(), 1) + " S"); }
-            else { liveWave.clear(); proc.startCapture(); showStatus ("CAPTURE  PLAY THE TRACK, CLICK STOP"); }
+            else if (proc.captureState.load() == 2) { proc.stopCapture(); showStatus ("CAPTURE CANCELLED"); }
+            else
+            {
+                liveWave.clear(); editPage = false; proc.startCapture();
+                showStatus (proc.autoStart.load() ? "ARMED  START PLAYBACK" : "CAPTURE  PLAY THE TRACK, CLICK STOP");
+            }
             break;
+        case zEdit:    editPage = ! editPage; break;
         case zImport:  importDialog(); break;
         default:
             if (z >= zFx0 && z <= zFx5) toggleFx ((int) z - (int) zFx0);
+            if (z >= zSl0 && z <= zSl5)
+                if (auto* prm = editParamAt ((int) z - (int) zSl0))
+                {
+                    // clic sur la piste : le curseur saute à cet endroit, puis on glisse
+                    const auto t = sliderTrack ((int) z - (int) zSl0);
+                    const float v = jlimit (0.0f, 1.0f, (e.position.x / sc() - t.getX()) / t.getWidth());
+                    prm->beginChangeGesture();
+                    if (std::abs (v - prm->getValue()) > 0.04f) prm->setValueNotifyingHost (v);
+                    slDragStart = e.position.x; slValStart = prm->getValue();
+                }
             break;
     }
     repaint();
 }
 
+void BackdraftEditor::mouseDoubleClick (const MouseEvent& e)
+{
+    const auto z = zoneAt (e.position);
+    if (e.mods.isPopupMenu()) return;
+    if (z >= zSl0 && z <= zSl5)
+        if (auto* prm = editParamAt ((int) z - (int) zSl0))
+        {
+            prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->getDefaultValue()); prm->endChangeGesture();
+        }
+    if (z == zWave) proc.toggleListen();                 // double-clic sur la montée : écoute
+    repaint();
+}
+
+void BackdraftEditor::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w)
+{
+    const auto z = zoneAt (e.position);
+    if (z >= zSl0 && z <= zSl5 && std::abs (w.deltaY) > 1.0e-4f)
+        if (auto* prm = editParamAt ((int) z - (int) zSl0))
+        {
+            const float st = (e.mods.isShiftDown() ? 0.002f : 0.01f) * (w.deltaY > 0 ? 1.0f : -1.0f);
+            prm->beginChangeGesture(); prm->setValueNotifyingHost (jlimit (0.0f, 1.0f, prm->getValue() + st)); prm->endChangeGesture();
+        }
+}
+
 void BackdraftEditor::mouseDrag (const MouseEvent& e)
 {
+    if (pressZone >= zSl0 && pressZone <= zSl5 && ! e.mods.isPopupMenu())
+    {
+        if (auto* prm = editParamAt ((int) pressZone - (int) zSl0))
+        {
+            const float w = sliderTrack ((int) pressZone - (int) zSl0).getWidth() * sc();
+            const float k = e.mods.isShiftDown() ? 0.2f : 1.0f;           // Maj : réglage fin
+            prm->setValueNotifyingHost (jlimit (0.0f, 1.0f, slValStart + (e.position.x - slDragStart) / jmax (1.0f, w) * k));
+        }
+        return;
+    }
     if ((pressZone == zDrag || pressZone == zWave) && ! dragStarted && e.position.getDistanceFrom (pressPos) > 4.0f)
     {
         dragStarted = true;
@@ -736,8 +909,10 @@ void BackdraftEditor::mouseDrag (const MouseEvent& e)
     }
 }
 
-void BackdraftEditor::mouseUp (const MouseEvent&)
+void BackdraftEditor::mouseUp (const MouseEvent& e)
 {
+    if (pressZone >= zSl0 && pressZone <= zSl5 && ! e.mods.isPopupMenu())
+        if (auto* prm = editParamAt ((int) pressZone - (int) zSl0)) prm->endChangeGesture();
     if (pressZone == zDrag && ! dragStarted && proc.currentRiser() != nullptr)
         showStatus ("DRAG THE RISER ONTO THE TIMELINE");
     pressZone = zNone;
@@ -922,7 +1097,12 @@ void BackdraftEditor::showMainMenu()
     size.addSeparator();
     size.addSubMenu ("Default Size", defSizes);     // taille des nouvelles fenêtres, commune à toutes les instances
     for (int i = 0; i < 4; ++i) gl.addItem (140 + i, String ((i + 1) * 25) + " %", true, proc.glowIdx.load() == i);
+    PopupMenu cap;
+    cap.addItem (160, "Auto Start On Signal", true, proc.autoStart.load());
+    cap.addItem (161, "Auto Stop On Silence", true, proc.autoStop.load());
     m.addSubMenu ("Presets", pres);
+    m.addSubMenu ("Capture", cap);
+    m.addItem (162, "Listen Solo", true, proc.listenSolo.load());
     m.addItem (150, "Import Audio File...");
     m.addItem (151, "Open Risers Folder");
     m.addItem (152, "Open Captures Folder");
@@ -944,6 +1124,9 @@ void BackdraftEditor::showMainMenu()
         else if (r == 150) importDialog();
         else if (r == 151) BackdraftProcessor::userFolder ("Risers").startAsProcess();
         else if (r == 152) BackdraftProcessor::userFolder ("Captures").startAsProcess();
+        else if (r == 160) proc.autoStart = ! proc.autoStart.load();
+        else if (r == 161) proc.autoStop = ! proc.autoStop.load();
+        else if (r == 162) proc.listenSolo = ! proc.listenSolo.load();
         statusTime = r >= 1 && r < 90 ? -10.0 : statusTime;
         repaint();
     });
@@ -1024,14 +1207,14 @@ void BackdraftEditor::timerCallback()
     const int li = jlimit (0, numLengths - 1, (int) std::round (proc.lengthParam->load()));
     if (li != lastLength)
     {
-        if (lastLength >= 0) showStatus ("REVERSE  " + lengthName (li) + "  " + String (roundToInt (proc.hostBpm.load())) + " BPM");
+        if (lastLength >= 0 && proc.presetSerial.load() == lastPresetSerial) showStatus ("REVERSE  " + lengthName (li) + "  " + String (roundToInt (proc.hostBpm.load())) + " BPM");
         lastLength = li;
         askRepaint (area ({ 150.0f, kLabelY - 14.0f, 380.0f, 28.0f }));
     }
     const int md = proc.modeParam->load() > 0.5f ? 1 : 0;
     if (md != lastMode)
     {
-        if (lastMode >= 0) showStatus (md ? "INST MODE  INSTRUMENTS, NO DE-ESSER" : "VOX MODE  AUTO DE-ESSER");
+        if (lastMode >= 0 && proc.presetSerial.load() == lastPresetSerial) showStatus (md ? "INST MODE  INSTRUMENTS, NO DE-ESSER" : "VOX MODE  AUTO DE-ESSER");
         lastMode = md;
         askRepaint (area ({ 285.0f, 68.0f, 110.0f, 29.0f }));
     }
@@ -1040,13 +1223,29 @@ void BackdraftEditor::timerCallback()
         const int on = proc.fxParam[i]->load() > 0.5f ? 1 : 0;
         if (on != lastFx[i])
         {
-            if (lastFx[i] >= 0) showStatus (String (fxName (i)) + (on ? "  ON" : "  OFF"));
+            if (lastFx[i] >= 0 && proc.presetSerial.load() == lastPresetSerial) showStatus (String (fxName (i)) + (on ? "  ON" : "  OFF"));
             lastFx[i] = on;
         }
         const float tgt = (float) on;
         // fondu vers l'état allumé / éteint, puis immobile (pas d'aller-retour qui ferait scintiller)
         const float nv = tgt > fxLevel[i] ? jmin (tgt, fxLevel[i] + 0.45f) : jmax (tgt, fxLevel[i] - 0.28f);
         if (std::abs (nv - fxLevel[i]) > 0.001f) { fxLevel[i] = nv; askRepaint (area (fxRect (i).expanded (16.0f, 12.0f))); }
+    }
+    {
+        static const char* names[BackdraftProcessor::numEdit] = { "DECAY", "TONE", "CURVE", "GAP", "WIDTH", "LEVEL" };
+        bool any = false;
+        for (int i = 0; i < BackdraftProcessor::numEdit; ++i)
+        {
+            const float v = proc.editParam[i]->load();
+            if (std::abs (v - lastEditVals[i]) > 0.0001f)
+            {
+                if (lastEditVals[i] != -1000.0f && proc.presetSerial.load() == lastPresetSerial) showStatus (String (names[i]) + "  " + editValueText (i).toUpperCase());
+                lastEditVals[i] = v; any = true;
+            }
+        }
+        if (any && editPage) askRepaint (area (kDisplay));
+        const double bpm = proc.hostBpm.load();
+        if (std::abs (bpm - lastBpmShown) > 0.01) { lastBpmShown = bpm; askRepaint (area ({ 200.0f, kLabelY + 10.0f, 280.0f, 24.0f })); }
     }
     if (const int serial = proc.presetSerial.load(); serial != lastPresetSerial) { lastPresetSerial = serial; statusTime = -10.0; }   // preset chargé : son nom tout de suite
     const int rc = proc.renderCount.load();
@@ -1065,6 +1264,7 @@ void BackdraftEditor::timerCallback()
 
     // capture
     const int cs = proc.captureState.load();
+    if (cs == 2) { recBlink = 0.5f + 0.5f * std::sin ((float) t * 6.0f); askRepaint (area (kDisplay)); }
     if (cs == 1)
     {
         liveWave.push_back (jlimit (0.0f, 1.0f, std::pow (proc.captureLevel(), 0.6f)));
