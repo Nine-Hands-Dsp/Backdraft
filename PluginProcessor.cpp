@@ -623,14 +623,13 @@ void BackdraftProcessor::getStateInformation (MemoryBlock& dest)
             if (auto* wp = dynamic_cast<AudioProcessorParameterWithID*> (getParameters()[ccMap[c].load()]))
                 map << c << "=" << wp->paramID << ";";
     state.setProperty ("midiMap", map, nullptr);
-    if (auto xml = state.createXml()) { ownSize.save (*xml); copyXmlToBinary (*xml, dest); }
+    if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
 }
 
 void BackdraftProcessor::setStateInformation (const void* data, int size)
 {
     if (auto xml = getXmlFromBinary (data, size))
     {
-        ownSize.load (*xml);
         auto t = ValueTree::fromXml (*xml);
         if (! t.isValid()) return;
         apvts.replaceState (t);
