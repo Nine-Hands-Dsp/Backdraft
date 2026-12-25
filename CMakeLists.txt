@@ -6,7 +6,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(Backdraft VERSION 1.1.3)
+project(Backdraft VERSION 1.1.4)
 
 include(FetchContent)
 FetchContent_Declare(JUCE

@@ -7,7 +7,7 @@
 #include "RiserEngine.h"
 
 //==============================================================================
-// Backdraft (NINE HANDS | DSP) : riser « reverse reverb » en un clic, inspiré
+// Backdraft (NINE HANDS | DSP) : riser « reverse reverb » en un clic
 //  - CAPTURE : enregistre ce qui passe sur la piste (30 s au plus) ; IMPORT : charge un fichier audio
 //  - le riser est recalculé à chaque réglage (thread de rendu), écouté avec LISTEN / LOOP
 //  - DRAG : le riser est glissé de la fenêtre vers la timeline du DAW (fichier WAV)
@@ -84,6 +84,7 @@ public:
     std::atomic<int> glowIdx { 2 };         // 25 / 50 / 75 / 100 %
     std::atomic<int> currentPreset { 0 };
     std::atomic<bool> presetDirty { false };
+    std::atomic<int> presetSerial { 0 };    // +1 à chaque preset chargé : son nom tout de suite
     juce::String presetName { "Ignition" };
 
     //------------------------------------------------------------------ presets

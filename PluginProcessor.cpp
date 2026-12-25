@@ -493,6 +493,7 @@ void BackdraftProcessor::loadFactoryPreset (int index)
     presetName = fp.name;
     lastRequested = currentSettings();
     presetDirty = false;
+    ++presetSerial;
     requestRender();
 }
 
@@ -517,6 +518,7 @@ void BackdraftProcessor::loadPresetTree (const ValueTree& t, const String& name)
     currentPreset = -1;
     lastRequested = currentSettings();
     presetDirty = false;
+    ++presetSerial;
     requestRender();
 }
 
@@ -524,7 +526,7 @@ void BackdraftProcessor::loadPresetTree (const ValueTree& t, const String& name)
 void BackdraftProcessor::getStateInformation (MemoryBlock& dest)
 {
     auto state = apvts.copyState();
-    state.setProperty ("uiSize", uiSizeIdx.load(), nullptr);
+    state.removeProperty ("uiSize", nullptr);
     state.setProperty ("glow", glowIdx.load(), nullptr);
     state.setProperty ("preset", currentPreset.load(), nullptr);
     state.setProperty ("presetName", presetName, nullptr);
@@ -551,12 +553,11 @@ void BackdraftProcessor::setStateInformation (const void* data, int size)
         auto t = ValueTree::fromXml (*xml);
         if (! t.isValid()) return;
         apvts.replaceState (t);
-        uiSizeIdx     = (int) t.getProperty ("uiSize", -1);
-        uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
         glowIdx       = jlimit (0, 3, (int) t.getProperty ("glow", 2));
         currentPreset = (int) t.getProperty ("preset", 0);
         presetName    = t.getProperty ("presetName", "Ignition").toString();
         presetDirty   = (bool) t.getProperty ("presetDirty", false);
+        ++presetSerial;
         loop          = (bool) t.getProperty ("loop", false);
         for (auto& x : ccMap) x = -1;
         for (auto& e : StringArray::fromTokens (t.getProperty ("midiMap").toString(), ";", ""))

@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "BackdraftMenu.h"
 #include "WindowMinSize.h"
+#include "NineHandsDefaultSize.h"
 #include "NHKnob.h"
 
 //==============================================================================
@@ -86,6 +87,7 @@ private:
     void setMode (bool inst);
     void startDragOut();
     void setScaleIndex (int idx);
+    static int scaleWidth (int idx);               // largeur de la fenetre a chaque taille du menu
     juce::PopupMenu::Options menuAt() const { return juce::PopupMenu::Options().withMousePosition(); }
 
     // anti-gel v2
@@ -102,6 +104,8 @@ private:
     std::unique_ptr<juce::Drawable> logo;
     std::unique_ptr<nh::Knob> knob;
     wiga::WindowMinSize hostLock;
+    nhsize::SizeKeeper sizeKeeper;
+    int lastPresetSerial = 0;
     std::unique_ptr<juce::FileChooser> chooser;
 
     // état affiché (le timer ne redessine que ce qui change)

@@ -1,5 +1,4 @@
 #include "PluginEditor.h"
-#include "NineHandsDefaultSize.h"
 #include "NineHandsStatusText.h"
 #include "BinaryData.h"
 
@@ -73,7 +72,6 @@ BackdraftEditor::BackdraftEditor (BackdraftProcessor& p)
     nh::Knob::Style ks;
     ks.dragPixels = 260.0f;
     ks.detents = true;            // crans francs avec résistance, sans flou de vitesse (demande de l'utilisateur)
-    ks.blurMax = 0.0f;
     ks.hitRadius = 0.40f;
     knob = std::make_unique<nh::Knob> (*proc.apvts.getParameter ("length"), L, ks);
     knob->onRightClick = [this] (const MouseEvent&) { showParamMidiMenu ("length", "Reverse length"); };
@@ -92,7 +90,7 @@ BackdraftEditor::BackdraftEditor (BackdraftProcessor& p)
     startTimerHz (30);
 }
 
-BackdraftEditor::~BackdraftEditor() { stopTimer(); hostLock.detach(); setLookAndFeel (nullptr); }
+BackdraftEditor::~BackdraftEditor() { PopupMenu::dismissAllActiveMenus(); stopTimer(); hostLock.detach(); setLookAndFeel (nullptr); }
 
 Font BackdraftEditor::font (int w, float h) const
 {
@@ -100,10 +98,15 @@ Font BackdraftEditor::font (int w, float h) const
     return Font (FontOptions (tf).withHeight (h * kEm * sc()));
 }
 
-void BackdraftEditor::setScaleIndex (int idx)
+int BackdraftEditor::scaleWidth (int idx)
 {
     static const int ws[3] = { kW, 680, 907 };
-    const int w = ws[jlimit (0, 2, idx)];
+    return ws[jlimit (0, 2, idx)];
+}
+
+void BackdraftEditor::setScaleIndex (int idx)
+{
+    const int w = scaleWidth (idx);
     setSize (w, roundToInt (w * kUH / kUW));
 }
 
@@ -196,7 +199,7 @@ Rectangle<float> BackdraftEditor::zoneRect (Zone z) const
 BackdraftEditor::Zone BackdraftEditor::zoneAt (Point<float> p) const
 {
     const auto u = p / sc();
-    for (int z = zPrev; z <= zFx5; ++z)
+    for (int z = zPreset; z <= zFx5; ++z)
         if (zoneRect ((Zone) z).contains (u)) return (Zone) z;
     return zNone;
 }
@@ -821,7 +824,7 @@ void BackdraftEditor::savePreset()
     {
         auto f = fc.getResult();
         if (f == File()) return;
-        f = f.withFileExtension ("backdraft");
+        f = NineHandsSettings::withExtension (f, "backdraft");
         if (auto xml = proc.savePresetTree().createXml()) xml->writeTo (f);
         proc.presetName = f.getFileNameWithoutExtension();
         proc.presetDirty = false; proc.currentPreset = -1;
@@ -859,10 +862,11 @@ void BackdraftEditor::showPresetMenu()
             m.addItem (200 + i, user[i].getFileNameWithoutExtension(), true, proc.currentPreset.load() < 0 && proc.presetName == user[i].getFileNameWithoutExtension());
     }
     m.addSeparator();
-    m.addItem (90, "Save preset...");
-    m.addItem (91, "Load preset...");
-    m.showMenuAsync (menuAt(), [this, user] (int r)
+    m.addItem (90, "Save Preset...");
+    m.addItem (91, "Load Preset...");
+    m.showMenuAsync (NineHandsWindow::centredOn (m, menuLnf, localAreaToGlobal ((kPreset * sc()).toNearestInt())), [this, user, alive = Component::SafePointer<Component> (this)] (int r)
     {
+        if (alive == nullptr) return;
         if (r >= 1 && r < 90) proc.loadFactoryPreset (r - 1);
         else if (r == 90) savePreset();
         else if (r == 91) loadPreset();
@@ -883,9 +887,10 @@ void BackdraftEditor::showParamMidiMenu (const String& paramId, const String& ti
     BackdraftMenu::addHeader (m, fonts, BackdraftMenu::icoMidi, kEmber, title, cc >= 0 ? "MIDI CC " + String (cc) : String ("No MIDI CC"));
     m.addItem (1, "MIDI Learn", true, proc.learnParam.load() == pi);
     if (cc >= 0) m.addItem (2, "Clear MIDI");
-    if (proc.learnParam.load() >= 0) m.addItem (3, "Cancel MIDI learn");
-    m.showMenuAsync (menuAt(), [this, pi] (int r)
+    if (proc.learnParam.load() >= 0) m.addItem (3, "Cancel MIDI Learn");
+    m.showMenuAsync (menuAt(), [this, pi, alive = Component::SafePointer<Component> (this)] (int r)
     {
+        if (alive == nullptr) return;
         if (r == 1) proc.learnParam = pi;
         else if (r == 2) proc.clearMidiFor (pi);
         else if (r == 3) proc.learnParam = -1;
@@ -895,38 +900,39 @@ void BackdraftEditor::showParamMidiMenu (const String& paramId, const String& ti
 void BackdraftEditor::showMainMenu()
 {
     PopupMenu m; m.setLookAndFeel (&menuLnf);
-    BackdraftMenu::addHeader (m, fonts, BackdraftMenu::icoRiser, kEmber, "Backdraft", "Reverse reverb riser  v" + String (JucePlugin_VersionString));
+    BackdraftMenu::addHeader (m, fonts, BackdraftMenu::icoRiser, kEmber, "Backdraft", "Reverse Reverb Riser  v" + String (JucePlugin_VersionString));
     PopupMenu pres, midi, size, gl;
     const auto& fp = BackdraftProcessor::factoryPresets();
     for (int i = 0; i < (int) fp.size(); ++i) pres.addItem (1 + i, fp[(size_t) i].name, true, proc.currentPreset.load() == i && ! proc.presetDirty.load());
     pres.addSeparator();
-    pres.addItem (90, "Save preset...");
-    pres.addItem (91, "Load preset...");
+    pres.addItem (90, "Save Preset...");
+    pres.addItem (91, "Load Preset...");
     midi.addItem (120, "Right-click a control to learn", false, false);
-    if (proc.learnParam.load() >= 0) midi.addItem (121, "Cancel MIDI learn");
-    midi.addItem (122, "Clear all MIDI");
+    if (proc.learnParam.load() >= 0) midi.addItem (121, "Cancel MIDI Learn");
+    midi.addItem (122, "Clear All MIDI");
     static const char* sz[3] = { "60 %", "75 %", "100 %" };
     const int defSz = nhsize::defaultIndex ("Backdraft", 3);
     const int cur = nhsize::openIndex ("Backdraft", proc.uiSizeIdx.load(), 3);
     PopupMenu defSizes;
     for (int i = 0; i < 3; ++i)
     {
-        size.addItem (130 + i, String (sz[i]) + (i == defSz ? "  (default)" : ""), true, cur == i);
+        size.addItem (130 + i, String (sz[i]) + (i == defSz ? "  (Default)" : ""), true, cur == i);
         defSizes.addItem (nhsize::idDefault + i, sz[i], true, i == defSz);
     }
     size.addSeparator();
-    size.addSubMenu ("Default size", defSizes);     // taille des nouvelles fenêtres, commune à toutes les instances
+    size.addSubMenu ("Default Size", defSizes);     // taille des nouvelles fenêtres, commune à toutes les instances
     for (int i = 0; i < 4; ++i) gl.addItem (140 + i, String ((i + 1) * 25) + " %", true, proc.glowIdx.load() == i);
     m.addSubMenu ("Presets", pres);
-    m.addItem (150, "Import audio file...");
-    m.addItem (151, "Open risers folder");
-    m.addItem (152, "Open captures folder");
+    m.addItem (150, "Import Audio File...");
+    m.addItem (151, "Open Risers Folder");
+    m.addItem (152, "Open Captures Folder");
     m.addSeparator();
     m.addSubMenu ("MIDI", midi);
-    m.addSubMenu ("Plugin size", size);
-    m.addSubMenu ("Glow intensity", gl);
-    m.showMenuAsync (menuAt(), [this] (int r)
+    m.addSubMenu ("Plugin Size", size);
+    m.addSubMenu ("Glow Intensity", gl);
+    m.showMenuAsync (menuAt(), [this, alive = Component::SafePointer<Component> (this)] (int r)
     {
+        if (alive == nullptr) return;
         if (r >= 1 && r < 90) proc.loadFactoryPreset (r - 1);
         else if (r == 90) savePreset();
         else if (r == 91) loadPreset();
@@ -995,6 +1001,7 @@ void BackdraftEditor::timerCallback()
 {
     const double t = nowS();
     if ((void*) getPeer() != lastPeer || t - lastRendererCheck > 1.0) { useSoftwareRenderer(); trackHostWindow(); }
+    sizeKeeper.tick (*this, getWidth(), [this] { return scaleWidth (nhsize::openIndex ("Backdraft", proc.uiSizeIdx.load(), 3)); }, [this] (int) { setScaleIndex (nhsize::openIndex ("Backdraft", proc.uiSizeIdx.load(), 3)); });
     if (pendingSince > 0.0 && t - pendingSince > 1.5 && isShowing())                 // chien de garde
     {
         lastPeer = nullptr; useSoftwareRenderer(); repaint(); pendingSince = 0.0;
@@ -1041,6 +1048,7 @@ void BackdraftEditor::timerCallback()
         const float nv = tgt > fxLevel[i] ? jmin (tgt, fxLevel[i] + 0.45f) : jmax (tgt, fxLevel[i] - 0.28f);
         if (std::abs (nv - fxLevel[i]) > 0.001f) { fxLevel[i] = nv; askRepaint (area (fxRect (i).expanded (16.0f, 12.0f))); }
     }
+    if (const int serial = proc.presetSerial.load(); serial != lastPresetSerial) { lastPresetSerial = serial; statusTime = -10.0; }   // preset chargé : son nom tout de suite
     const int rc = proc.renderCount.load();
     const bool rend = proc.rendering.load();
     if (rc != lastRenderCount || rend != lastRendering) { lastRenderCount = rc; lastRendering = rend; askRepaint (area (kDisplay)); }
@@ -1080,9 +1088,7 @@ void BackdraftEditor::timerCallback()
         if (pi >= 0) showStatus ("CC " + String (ll) + "  " + proc.getParameters()[pi]->getName (40));
     }
 
-    // fondu de la ligne d'état (même cadre que le nom du preset)
-    const float target = (t - statusTime < 2.5) ? 1.0f : 0.0f;
-    const float na = target > statusAlpha ? jmin (target, statusAlpha + 0.28f) : jmax (target, statusAlpha - 0.11f);   // immobile une fois arrivé (pas de scintillement)
+    const float na = t - statusTime < 2.5 && status.isNotEmpty() ? 1.0f : 0.0f;       // ligne d'état sans fondu ; ensuite le nom revient, jamais d'écran vide
     if (std::abs (na - statusAlpha) > 0.001f || (statusAlpha > 0 && status != lastStatusDrawn))
     {
         statusAlpha = na; lastStatusDrawn = status;

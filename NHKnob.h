@@ -6,8 +6,8 @@
 
 //==============================================================================
 //  nh::Knob (NINE HANDS | DSP) : potard à calques (ombre, couronne, chapeau, index, reflets)
-//  Marqueur, chapeau, couronne et ombre tournent ensemble, au même angle ; flou de mouvement
-//  selon la vitesse ; reflets fixes (lumière en haut à gauche, à 45°) ; ombre à 45° vers le bas à droite.
+//  Marqueur, chapeau, couronne et ombre tournent ensemble, au même angle, toujours nets ;
+//  reflets fixes (lumière en haut à gauche, à 45°) ; ombre à 45° vers le bas à droite.
 //  Version Backdraft : zone cliquable ronde, molette par cran pour les paramètres à choix.
 //==============================================================================
 namespace nh
@@ -19,12 +19,9 @@ struct KnobStyle
     float startAngle = juce::degreesToRadians (-135.0f);
     float endAngle   = juce::degreesToRadians ( 135.0f);
     juce::Point<float> shadowOffset { 0.025f, 0.025f };   // lumière en haut à gauche à 45° -> ombre à 45° vers le bas à droite
-    float blurMax    = juce::degreesToRadians (40.0f);
-    float blurStep   = juce::degreesToRadians (1.2f);    // index fin : copies serrées, traînée continue
-    float blurDecay  = 0.6f;
     float dragPixels = 250.0f;
     float hitRadius  = 0.42f;                             // zone cliquable (fraction du côté)
-    bool  detents    = false;                             // paramètre à choix : crans francs, résistance entre deux crans, pas de flou
+    bool  detents    = false;                             // paramètre à choix : crans francs, résistance entre deux crans
     float detentPixels = 42.0f;                           // course de souris pour franchir un cran
     float detentGive   = 0.22f;                           // jeu maximal avant le cran suivant (fraction de l'écart entre crans)
 };
@@ -41,7 +38,6 @@ public:
     {
         attachment.sendInitialUpdate();
         shown = target;
-        lastAngle = angleFor (shown);
         setRepaintsOnMouseActivity (false);
         startTimerHz (30);
     }
@@ -158,31 +154,23 @@ private:
 
         if (isDetented())
         {
-            // crans : l'index rejoint vite son cran (petit mouvement amorti, sans flou de vitesse)
+            // crans : l'index rejoint vite son cran (petit mouvement amorti)
             const float goal = angleFor (param.getValue()) + giveAngle();
             if (std::isnan (detentAngle)) detentAngle = goal;
             const float d = goal - detentAngle;
             detentAngle = std::abs (d) < 0.002f ? goal : detentAngle + d * 0.55f;
-            blurSpan = 0.0f;
             const bool ch = dirty || std::abs (detentAngle - drawnAngle) > 1.0e-4f;
-            if (ch && stack.isValid()) { renderFrame (detentAngle); drawnAngle = detentAngle; drawnSpan = 0.0f; dirty = false; repaint(); }
-            lastAngle = detentAngle;
+            if (ch && stack.isValid()) { renderFrame (detentAngle); drawnAngle = detentAngle; dirty = false; repaint(); }
             return;
         }
         // un paramètre à choix : l'index suit la valeur réelle (cran), pas la position intermédiaire de la souris
         shown = (param.getNumSteps() > 1 && param.getNumSteps() < 64) ? param.getValue() : target;
         const auto a = angleFor (shown);
-        const auto v = a - lastAngle;
-        lastAngle = a;
-        if (std::abs (v) > 1.0e-5f) blurDir = v > 0.0f ? 1.0f : -1.0f;
-        blurSpan = juce::jmax (juce::jmin (std::abs (v), style.blurMax), blurSpan * style.blurDecay);
-        if (blurSpan < 0.002f) blurSpan = 0.0f;
-
-        const bool changed = dirty || std::abs (a - drawnAngle) > 1.0e-4f || blurSpan != drawnSpan;
+        const bool changed = dirty || std::abs (a - drawnAngle) > 1.0e-4f;
         if (changed && stack.isValid())
         {
             renderFrame (a);
-            drawnAngle = a; drawnSpan = blurSpan; dirty = false;
+            drawnAngle = a; dirty = false;
             repaint();
         }
     }
@@ -194,7 +182,6 @@ private:
         if (frame.getWidth() != w || frame.getHeight() != h)
         {
             frame   = juce::Image (juce::Image::ARGB, w, h, true);
-            scratch = juce::Image (juce::Image::ARGB, w, h, true);
         }
         frame.clear (frame.getBounds());
         juce::Graphics g (frame);
@@ -203,28 +190,9 @@ private:
         const auto b = getLocalBounds().toFloat();
         const auto d = juce::jmin (b.getWidth(), b.getHeight());
         const auto c = b.getCentre();
-        if (shadowCache.isValid()) drawBlurred (g, shadowCache, c + style.shadowOffset * d, a);
-        drawBlurred (g, stack, c, a);
+        if (shadowCache.isValid()) g.drawImageTransformed (shadowCache, place (shadowCache, c + style.shadowOffset * d, a), false);
+        g.drawImageTransformed (stack, place (stack, c, a), false);
         if (highlightCache.isValid()) g.drawImage (highlightCache, b.withSizeKeepingCentre (d, d));
-    }
-
-    void drawBlurred (juce::Graphics& g, const juce::Image& img, juce::Point<float> c, float a)
-    {
-        if (blurSpan <= 0.0f) { g.drawImageTransformed (img, place (img, c, a), false); return; }
-        const int n = juce::jlimit (4, 36, (int) std::ceil (blurSpan / style.blurStep) + 1);
-        scratch.clear (scratch.getBounds());
-        {
-            juce::Graphics gs (scratch);
-            gs.addTransform (juce::AffineTransform::scale (scale));
-            gs.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-            for (int k = 0; k < n; ++k)
-            {
-                const auto t = (float) k / (float) (n - 1);
-                gs.setOpacity (1.0f / (float) (k + 1)); // moyenne progressive exacte
-                gs.drawImageTransformed (img, place (img, c, a - blurDir * blurSpan * t), false);
-            }
-        }
-        g.drawImage (scratch, getLocalBounds().toFloat());
     }
 
     void rebuildCache()
@@ -253,10 +221,10 @@ private:
     Layers layers;
     Style style;
     juce::ParameterAttachment attachment;
-    juce::Image stack, shadowCache, highlightCache, frame, scratch;
-    float scale = 1.0f, target = 0.0f, shown = 0.0f, lastAngle = 0.0f;
-    float blurSpan = 0.0f, blurDir = 1.0f, lastY = 0.0f;
-    float drawnAngle = 1.0e9f, drawnSpan = -1.0f;
+    juce::Image stack, shadowCache, highlightCache, frame;
+    float scale = 1.0f, target = 0.0f, shown = 0.0f;
+    float lastY = 0.0f;
+    float drawnAngle = 1.0e9f;
     float dragAcc = 0.0f, detentAngle = std::numeric_limits<float>::quiet_NaN();
     int resizeSettle = 0, scaleTick = 0;
     bool dragging = false, dirty = true;
